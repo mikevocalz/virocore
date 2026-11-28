@@ -21,8 +21,13 @@ Pod::Spec.new do |s|
     isAvailable = false at runtime.
   DESC
   s.source              = { :path => '.' } # source is required, but path will be defined in user's Podfile (this value will be ignored).
-  # Device (ios-arm64) and simulator (ios-arm64_x86_64-simulator) slices.
+  # Device (ios-arm64) and simulator (ios-arm64-simulator) slices.
   s.vendored_frameworks = 'ViroKit.xcframework'
+  # The simulator slice is arm64 only, and CocoaPods picks an xcframework slice only when it has
+  # every arch the build asks for, so a Release simulator build (arm64 and x86_64) would find none.
+  # Xcode 27 runs only on Apple silicon and its simulator runtime has no x86_64, so leave it out.
+  s.pod_target_xcconfig  = { 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'x86_64' }
+  s.user_target_xcconfig = { 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'x86_64' }
   s.homepage            = 'https://reactvision.xyz'
   s.license             = {:type => 'Copyright', :text => "Copyright 2025 ReactVision" }
   s.author              = 'ReactVision'

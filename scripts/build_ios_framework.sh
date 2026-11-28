@@ -3,17 +3,19 @@
 #
 # Output in ios/dist/:
 #   ViroKit.framework     the device framework (iphoneos, arm64), as before
-#   ViroKit.xcframework   ios-arm64 plus ios-arm64_x86_64-simulator
+#   ViroKit.xcframework   ios-arm64 plus ios-arm64-simulator
 #   ViroKit.podspec
 #
-# The simulator pass builds arm64 and x86_64. Apple-silicon simulators run arm64; an app's
-# Release simulator build asks for both, and CocoaPods will not pick a slice that lacks one.
+# The simulator pass builds arm64, the only simulator arch Xcode 27 runs (macOS 27 is Apple silicon
+# only and the iOS 27 simulator runtime has no x86_64). ViroKit.podspec excludes x86_64 from
+# simulator builds, because CocoaPods picks an xcframework slice only when it has every arch the
+# build asks for. SIMULATOR_ARCHS="arm64 x86_64" adds x86_64 back for an older toolchain.
 # Libraries/*/x86_64 and Libraries/GVRAudioSDK/simulator hold the simulator archives ViroKit
 # links (ios/build_ios_simulator_libs.sh made their arm64 slices).
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DERIVED="$REPO_ROOT/ios/build/derived-data"
-SIMULATOR_ARCHS="${SIMULATOR_ARCHS:-arm64 x86_64}"
+SIMULATOR_ARCHS="${SIMULATOR_ARCHS:-arm64}"
 cd "$REPO_ROOT/ios"
 
 xcodebuild \

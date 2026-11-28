@@ -73,7 +73,8 @@ if [ "$PRODUCE_BINARY" = "yes" ]; then printf "binary-$sdk" > "$framework/ViroKi
         self.assertTrue(any('-sdk iphoneos ' in c for c in calls), calls)
         simulator = [c for c in calls if '-sdk iphonesimulator ' in c]
         self.assertEqual(len(simulator), 1, calls)
-        self.assertIn('ARCHS=arm64 x86_64', simulator[0])
+        self.assertIn('ARCHS=arm64 ', simulator[0] + ' ')
+        self.assertNotIn('x86_64', simulator[0])
         create = [c for c in calls if c.startswith('-create-xcframework')]
         self.assertEqual(len(create), 1, calls)
         self.assertIn('Release-iphoneos/ViroKit.framework', create[0])
