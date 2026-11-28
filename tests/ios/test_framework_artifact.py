@@ -25,13 +25,25 @@ class FrameworkArtifactTest(unittest.TestCase):
         xcode = root / 'bin/xcodebuild'
         xcode.write_text('''#!/bin/bash
 set -eu
+echo "$*" >> "$XCODEBUILD_LOG"
+if [ "$1" = "-create-xcframework" ]; then
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "-output" ]; then out="$2"; shift; fi
+    shift
+  done
+  mkdir -p "$out"
+  printf plist > "$out/Info.plist"
+  exit 0
+fi
+sdk=
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "-derivedDataPath" ]; then build_dir="$2"; shift; fi
+  if [ "$1" = "-sdk" ]; then sdk="$2"; shift; fi
   shift
 done
-framework="$build_dir/Build/Products/Release-iphoneos/ViroKit.framework"
+framework="$build_dir/Build/Products/Release-$sdk/ViroKit.framework"
 mkdir -p "$framework/Headers"
-if [ "$PRODUCE_BINARY" = "yes" ]; then printf binary > "$framework/ViroKit"; fi
+if [ "$PRODUCE_BINARY" = "yes" ]; then printf "binary-$sdk" > "$framework/ViroKit"; fi
 ''')
         xcode.chmod(0o755)
         ditto = root / 'bin/ditto'
@@ -40,7 +52,8 @@ if [ "$PRODUCE_BINARY" = "yes" ]; then printf binary > "$framework/ViroKit"; fi
         result = subprocess.run(
             ['bash', str(root / 'scripts/build_ios_framework.sh')],
             env={**os.environ, 'PATH': f"{root / 'bin'}:{os.environ['PATH']}",
-                 'PRODUCE_BINARY': 'yes' if produce_binary else 'no'},
+                 'PRODUCE_BINARY': 'yes' if produce_binary else 'no',
+                 'XCODEBUILD_LOG': str(root / 'xcodebuild.log')},
             capture_output=True, text=True,
         )
         return root, result
@@ -48,9 +61,23 @@ if [ "$PRODUCE_BINARY" = "yes" ]; then printf binary > "$framework/ViroKit"; fi
     def test_stages_built_binary_and_removes_stale_headers(self):
         root, result = self.run_build()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((root / 'ios/dist/ViroKit.framework/ViroKit').read_text(), 'binary')
+        self.assertEqual((root / 'ios/dist/ViroKit.framework/ViroKit').read_text(), 'binary-iphoneos')
+        self.assertTrue((root / 'ios/dist/ViroKit.xcframework/Info.plist').is_file())
         self.assertTrue((root / 'ios/dist/ViroKit.podspec').is_file())
         self.assertFalse((root / 'ios/dist/ViroKit.framework/stale.h').exists())
+
+    def test_builds_simulator_slice_into_xcframework(self):
+        root, result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = (root / 'xcodebuild.log').read_text().splitlines()
+        self.assertTrue(any('-sdk iphoneos ' in c for c in calls), calls)
+        simulator = [c for c in calls if '-sdk iphonesimulator ' in c]
+        self.assertEqual(len(simulator), 1, calls)
+        self.assertIn('ARCHS=arm64 x86_64', simulator[0])
+        create = [c for c in calls if c.startswith('-create-xcframework')]
+        self.assertEqual(len(create), 1, calls)
+        self.assertIn('Release-iphoneos/ViroKit.framework', create[0])
+        self.assertIn('Release-iphonesimulator/ViroKit.framework', create[0])
 
     def test_jenkins_does_not_call_retired_lane(self):
         # Upstream 3.3.0 deleted the Jenkinsfile; with no file there is no

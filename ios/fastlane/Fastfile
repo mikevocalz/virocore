@@ -37,13 +37,13 @@ platform :ios do
        )
   end
 
-  desc "Build and stage the supported Release iphoneos ViroKit framework"
+  desc "Build and stage the Release ViroKit framework and xcframework (device and simulator)"
   lane :virorender_viroreact_virokit do
     cocoapods
     virorender_viroreact_virokit_framework
   end
 
-  desc "Build ViroKit device framework (run pod install first)"
+  desc "Build ViroKit for iphoneos and iphonesimulator (run pod install first)"
   lane :virorender_viroreact_virokit_framework do
     sh("bash", File.expand_path("../../scripts/build_ios_framework.sh", __dir__))
   end
