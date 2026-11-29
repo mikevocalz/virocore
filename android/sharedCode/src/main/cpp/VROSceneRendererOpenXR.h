@@ -47,6 +47,7 @@
 #include "VROOpenXRRenderQuality.h"
 #include "VRORivePanel.h"
 #include "VROHandOcclusionOpenXR.h"
+#include "VROHandJointsOpenXR.h"
 
 class VRORendererConfiguration;
 class VRODriverOpenGLAndroidOpenXR;
@@ -137,6 +138,12 @@ public:
      */
     void triggerHaptic(int hand, float amplitude, float durationSec);
     void setHandTrackingEnabled(bool enabled);
+    /*
+     Report hand joints to ViroViewOpenXR.onNativeHandJoints(float[]) once per
+     rendered frame while hand tracking is on. Off by default, so frames do no
+     joint work until a listener is attached. Callable from any thread.
+     */
+    void setHandJointsEnabled(bool enabled) { _handJointsEnabled = enabled; }
 
     // Render-thread API: native producers can promote a textured panel into a
     // compositor-managed quad/cylinder layer, instead of the scene projection.
@@ -525,6 +532,14 @@ private:
     // the render context's depth prepass. Always present; off until enabled.
     std::shared_ptr<VROHandOcclusionOpenXR>       _handOcclusion;
 
+    // Per-frame joints for ViroViewOpenXR's hand joints listener. The buffer,
+    // the Java array (a global ref) and the method id are made once on the
+    // render thread and reused, so a reported frame allocates nothing.
+    VROHandJointsOpenXR _handJoints;
+    std::atomic<bool>   _handJointsEnabled { false };
+    jfloatArray         _handJointsArray    = nullptr;
+    jmethodID           _onHandJointsMethod = nullptr;
+
 
     // ── Java callback (onDrawFrame) ───────────────────────────────────────────
     JavaVM  *_jvm      = nullptr;
@@ -567,6 +582,9 @@ private:
     void notifyInputFocus(bool focused);
     // ViroViewOpenXR.onNativeRoomMoved, column-major.
     void notifyRoomMoved(const VROMatrix4f &move);
+    // Locate the hands for the listener and call into Java. Render thread only.
+    void reportHandJoints(XrTime time);
+    void releaseHandJointsArray(JNIEnv *env);
     void renderFrame();
     // Replaces _appSpace and returns the old one, for the caller to destroy once
     // this frame's layers are submitted; XR_NULL_HANDLE when the recentre failed.

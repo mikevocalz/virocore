@@ -147,6 +147,7 @@ add_library( # Sets the name of the library.
              ${VIRO_ANDROID_SRC}/VROOpenXRRivePanelFallback.cpp
              ${VIRO_ANDROID_SRC}/VRORivePanel.cpp
              ${VIRO_ANDROID_SRC}/VROHandOcclusionOpenXR.cpp
+             ${VIRO_ANDROID_SRC}/VROHandJointsOpenXR.cpp
              ${VIRO_ANDROID_SRC}/VROARSessionOpenXR.cpp
              ${VIRO_ANDROID_SRC}/VROARSessionOpenXRSharedFrame.cpp
              ${VIRO_ANDROID_SRC}/Colocation_JNI.cpp

@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Unreleased — mikevocalz/virocore fork
+
+### Added
+
+- **Quest: hand joints for the app (`VROHandJointsOpenXR`, `VROSceneRendererOpenXR`, `ViroViewOpenXR`).** `ViroViewOpenXR.setHandJointsListener` receives both hands' 26 `XR_EXT_hand_tracking` joints (position, orientation, radius, location flags) once per rendered frame, on the render thread, while hand tracking is on. The renderer locates them with `xrLocateHandJointsEXT` at the frame's predicted display time in the scene's base space, through the hand trackers `VROInputControllerOpenXR` already creates, so joint positions are scene coordinates. A frame with neither hand tracked is skipped, except the first after tracking is lost. The joints arrive in one reused `float[]` laid out as `ViroViewOpenXR.HandJoints` describes; after the first report a frame allocates nothing in native code or Java. With no listener set, the renderer does no joint work. The packing has a host test (`VROHandJointsOpenXRTest`) in the PR workflow.
+
 ## v3.3.0-moyo.0 — mikevocalz/virocore fork, 27 November 2026
 
 Upstream ReactVision/virocore v3.3.0 merged into the fork. Everything listed under v3.3.0 through v3.1.1 below is upstream; this section lists only fork changes.

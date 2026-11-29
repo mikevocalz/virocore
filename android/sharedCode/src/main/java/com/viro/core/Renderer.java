@@ -184,6 +184,14 @@ public class Renderer {
     }
 
     /**
+     * Enable or disable the per-frame hand joints report to
+     * the view's {@link ViroViewOpenXR.HandJointsListener} (Quest only).
+     */
+    public void setHandJointsEnabled(boolean enabled) {
+        nativeSetHandJointsEnabled(mNativeRef, enabled);
+    }
+
+    /**
      * Enable or disable hand occlusion in passthrough (Quest only): the tracked
      * hands are drawn depth-only before the scene so the real hands show through
      * virtual content. Only draws while passthrough and hand tracking are on.
@@ -543,6 +551,7 @@ public class Renderer {
     private native void nativeTriggerHaptic(long nativeRenderer, int hand,
                                             float amplitude, float durationSec);
     private native void nativeSetHandTrackingEnabled(long nativeRenderer, boolean enabled);
+    private native void nativeSetHandJointsEnabled(long nativeRenderer, boolean enabled);
     private native void nativeSetHandOcclusionEnabled(long nativeRenderer, boolean enabled);
     private native void nativeSetHandOcclusionMode(long nativeRenderer, boolean useMesh);
     private native void nativeSetHandOcclusionInflateMm(long nativeRenderer, float mm);

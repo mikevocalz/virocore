@@ -299,6 +299,10 @@ VROSceneRendererOpenXR::VROSceneRendererOpenXR(VRORendererConfiguration config,
                          _inputController->getLocateHandJointsFn(),
                          _inputController->getHandTracker(0),
                          _inputController->getHandTracker(1));
+    // The joints listener reads through the same trackers.
+    _handJoints.init(_inputController->getLocateHandJointsFn(),
+                     _inputController->getHandTracker(0),
+                     _inputController->getHandTracker(1));
     {
         std::weak_ptr<VROHandOcclusionOpenXR> handOcclusion_w = _handOcclusion;
         _renderer->getRenderContext()->setDepthPrepass(
@@ -2280,6 +2284,7 @@ void VROSceneRendererOpenXR::renderLoop() {
     // onDestroy tears resources down after joining this thread, when the GL
     // context is no longer current. Complete panel work before releasing it.
     if (_panelCompositor) _panelCompositor->finishPendingGpuWork();
+    releaseHandJointsArray(env);
     _jvm->DetachCurrentThread();
     eglMakeCurrent(_eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     ALOGV("Render thread exited");
@@ -2482,6 +2487,59 @@ void VROSceneRendererOpenXR::notifyRoomMoved(const VROMatrix4f &move) {
     if (attached) _jvm->DetachCurrentThread();
 }
 
+// Called once per rendered frame, after input, on the render thread, which the
+// render loop attached to the JVM. The joints are located at the frame's
+// predicted display time in _appSpace, the space the views and the scene use,
+// so a joint position is a scene (world) position.
+void VROSceneRendererOpenXR::reportHandJoints(XrTime time) {
+    if (!_handJointsEnabled || !_inputController || !_inputController->isHandTrackingEnabled()) {
+        _handJoints.reset();
+        return;
+    }
+    if (!_handJoints.update(_appSpace, time)) {
+        return;
+    }
+    JNIEnv *env = nullptr;
+    if (_jvm->GetEnv((void **)&env, JNI_VERSION_1_6) != JNI_OK || env == nullptr) {
+        return;
+    }
+    if (_handJointsArray == nullptr) {
+        jfloatArray local = env->NewFloatArray(VROHandJointsOpenXR::kFloatCount);
+        if (local == nullptr) {
+            env->ExceptionClear();
+            return;
+        }
+        _handJointsArray = (jfloatArray)env->NewGlobalRef(local);
+        env->DeleteLocalRef(local);
+        jclass cls = env->GetObjectClass(_jview);
+        _onHandJointsMethod = env->GetMethodID(cls, "onNativeHandJoints", "([F)V");
+        env->DeleteLocalRef(cls);
+        if (_onHandJointsMethod == nullptr) {
+            env->ExceptionClear();
+        }
+    }
+    if (_onHandJointsMethod == nullptr) {
+        return;
+    }
+    env->SetFloatArrayRegion(_handJointsArray, 0, VROHandJointsOpenXR::kFloatCount,
+                             _handJoints.data());
+    env->CallVoidMethod(_jview, _onHandJointsMethod, _handJointsArray);
+    if (env->ExceptionCheck()) {
+        // A throwing listener must not take the render thread down with it.
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+    }
+}
+
+void VROSceneRendererOpenXR::releaseHandJointsArray(JNIEnv *env) {
+    if (env && _handJointsArray) {
+        env->DeleteGlobalRef(_handJointsArray);
+    }
+    _handJointsArray    = nullptr;
+    _onHandJointsMethod = nullptr;
+    _handJoints.reset();
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Frame render
 // ──────────────────────────────────────────────────────────────────────────────
@@ -2678,6 +2736,8 @@ void VROSceneRendererOpenXR::renderFrame() {
                                          frameState.predictedDisplayTime,
                                          _renderer->getCamera());
         }
+
+        reportHandJoints(frameState.predictedDisplayTime);
 
         // Locate the hands at this frame's predicted display time (the time
         // the views were located at) for the depth prepass in each eye.

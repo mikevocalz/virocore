@@ -60,6 +60,16 @@ jobs:
               "sharedCode/src/test/cpp/$test.cpp" -o "$RUNNER_TEMP/$test"
             "$RUNNER_TEMP/$test"
           done
+      - name: Hand joints host test
+        # Packs XR_EXT_hand_tracking joints for ViroViewOpenXR's listener,
+        # against a fake xrLocateHandJointsEXT.
+        run: |
+          c++ -std=c++14 -Wall -Wextra -Werror -UNDEBUG \
+            -IsharedCode/src/main/cpp -IsharedCode/src/main/cpp/include \
+            sharedCode/src/test/cpp/VROHandJointsOpenXRTest.cpp \
+            sharedCode/src/main/cpp/VROHandJointsOpenXR.cpp \
+            -o "$RUNNER_TEMP/VROHandJointsOpenXRTest"
+          "$RUNNER_TEMP/VROHandJointsOpenXRTest"
       - name: Nitro canvas lookup host test
         # Builds the nitro_canvas_lookup_v2 consumer with a fake producer
         # export; -rdynamic lets dlsym(RTLD_DEFAULT) see it as on a device.
