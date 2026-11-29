@@ -26,8 +26,10 @@ Pod::Spec.new do |s|
   # The simulator slice is arm64 only, and CocoaPods picks an xcframework slice only when it has
   # every arch the build asks for, so a Release simulator build (arm64 and x86_64) would find none.
   # Xcode 27 runs only on Apple silicon and its simulator runtime has no x86_64, so leave it out.
+  # The app target needs the same exclusion. It is not set here: CocoaPods drops a
+  # user_target_xcconfig key that two pods set to different values (TensorFlowLiteC excludes i386),
+  # so viro's Expo config plugin adds x86_64 to the app target's own list instead.
   s.pod_target_xcconfig  = { 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'x86_64' }
-  s.user_target_xcconfig = { 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'x86_64' }
   s.homepage            = 'https://reactvision.xyz'
   s.license             = {:type => 'Copyright', :text => "Copyright 2025 ReactVision" }
   s.author              = 'ReactVision'
