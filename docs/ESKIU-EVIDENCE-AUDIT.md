@@ -95,7 +95,7 @@ The case study specifically describes memory-sensitive candidates including imag
 Branches present during audit included:
 
 - `main`
-- `decax9-three-panel`
+- the host-app branch
 - `develop`
 - `upgrade/viro-3.0.1`
 - `sync/reactvision-v3.0.2`
