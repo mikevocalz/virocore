@@ -3,7 +3,7 @@ apply plugin: 'maven-publish'
 
 android {
     ndkVersion "27.1.12297006"
-    compileSdkVersion 33
+    compileSdkVersion 37
     namespace "com.viro.viroreact"
     buildFeatures {
         buildConfig = true
@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         minSdkVersion 24
-        targetSdkVersion 33
+        targetSdkVersion 36
 
         ndk {
             // React Native does not support arm64-v8a yet, so don't bother including
@@ -96,11 +96,11 @@ android {
 
 dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar'])
-    implementation "androidx.appcompat:appcompat:1.0.0"
-    implementation 'androidx.media3:media3-exoplayer:1.1.1'
-    implementation 'androidx.media3:media3-exoplayer-dash:1.1.1'
-    implementation 'androidx.media3:media3-exoplayer-hls:1.1.1'
-    implementation 'androidx.media3:media3-exoplayer-smoothstreaming:1.1.1'
+    implementation "androidx.appcompat:appcompat:1.8.0"
+    implementation 'androidx.media3:media3-exoplayer:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer-dash:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer-smoothstreaming:1.11.1'
     implementation project(':libs:gvr')
     implementation 'com.google.ar:core:1.51.0'
     implementation 'com.google.protobuf.nano:protobuf-javanano:3.0.0-alpha-7'
