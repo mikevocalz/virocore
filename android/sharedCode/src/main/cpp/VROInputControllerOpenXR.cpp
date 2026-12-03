@@ -84,9 +84,13 @@ void VROInputControllerOpenXR::destroyActionSet() {
 
 bool VROInputControllerOpenXR::createActionSet(XrInstance instance, XrSession session,
                                                bool eyeGazeSupported,
-                                               bool handInteractionSupported) {
+                                               bool handInteractionSupported,
+                                               bool bdControllerSupported,
+                                               bool bdUltraControllerSupported) {
     _eyeGazeEnabled        = eyeGazeSupported;
     _handInteractionEnabled = handInteractionSupported;
+    _bdControllerEnabled      = bdControllerSupported;
+    _bdUltraControllerEnabled = bdUltraControllerSupported;
     _instance       = instance;  // captured for logActiveInteractionProfiles()
 
 #ifndef NDEBUG
@@ -266,6 +270,13 @@ bool VROInputControllerOpenXR::createActionSet(XrInstance instance, XrSession se
 
     bool anyProfileAccepted = false;
     for (auto *profileStr : kInteractionProfiles) {
+        // The bytedance profiles belong to vendor extensions; suggesting them
+        // on a runtime that did not enable those extensions is not valid.
+        if (strcmp(profileStr, "/interaction_profiles/bytedance/pico4s_controller") == 0) {
+            if (!_bdUltraControllerEnabled) continue;
+        } else if (strncmp(profileStr, "/interaction_profiles/bytedance/", 32) == 0) {
+            if (!_bdControllerEnabled) continue;
+        }
         XrInteractionProfileSuggestedBinding suggestion = {
             XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING
         };

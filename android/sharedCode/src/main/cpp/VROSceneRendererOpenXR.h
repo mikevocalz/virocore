@@ -369,6 +369,7 @@ private:
     bool _foveationAvailable            = false;  // XR_FB_foveation present + fns loaded
     bool _eyeTrackedFoveationAvailable  = false;  // XR_META_foveation_eye_tracked present
     bool _swapchainUpdateStateAvailable = false;  // XR_FB_swapchain_update_state present
+    bool _foveationConfigurationAvailable = false;  // XR_FB_foveation_configuration present
     PFN_xrCreateFoveationProfileFB  _pfnCreateFoveationProfile  = nullptr;
     PFN_xrDestroyFoveationProfileFB _pfnDestroyFoveationProfile = nullptr;
     PFN_xrUpdateSwapchainFB         _pfnUpdateSwapchain         = nullptr;
@@ -435,6 +436,10 @@ private:
     bool            _fbSceneAvailable         = false;  // XR_FB_scene present
     bool            _fbSpatialEntityAvailable = false;  // XR_FB_spatial_entity present
     bool            _fbSpatialQueryAvailable  = false;  // XR_FB_spatial_entity_query present
+    bool            _fbSpatialStorageAvailable   = false;  // XR_FB_spatial_entity_storage present
+    bool            _fbSpatialSharingAvailable   = false;  // XR_FB_spatial_entity_sharing present
+    bool            _metaSpatialSharingAvailable = false;  // XR_META_spatial_entity_sharing present
+    bool            _metaGroupSharingAvailable   = false;  // XR_META_spatial_entity_group_sharing present
     bool            _eyeGazeAvailable         = false;  // XR_EXT_eye_gaze_interaction present
     bool            _eyeGazeSupported         = false;  // system actually has eye tracking (Quest Pro)
     bool            _boundaryVisibilityAvailable = false;  // XR_META_boundary_visibility present
@@ -448,6 +453,8 @@ private:
     XrBoundaryVisibilityMETA _boundaryVisibility = XR_BOUNDARY_VISIBILITY_NOT_SUPPRESSED_META;
     uint32_t        _boundaryRequestCooldown = 0;  // frames until the next request
     bool            _handInteractionAvailable = false;  // XR_EXT_hand_interaction present (Android XR)
+    bool            _bdControllerAvailable      = false;  // XR_BD_controller_interaction present (PICO)
+    bool            _bdUltraControllerAvailable = false;  // XR_BD_ultra_controller_interaction present (PICO 4 Ultra)
     bool            _renderModelAvailable     = false;  // XR_FB_render_model enabled + supportsRenderModelLoading
     bool            _alphaBlendAvailable      = false;  // view config supports ALPHA_BLEND env blend
 
