@@ -97,8 +97,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        xcode: ["16.4"]
-        macOS: ["macos-15"]
+        # macos-15 (arm64) jobs stopped being picked up on 2026-12-02: six attempts
+        # in a row ended "not acquired by Runner of type hosted". macos-26 is the
+        # current macos-latest image, and Xcode 26.6 is its default Xcode.
+        xcode: ["26.6"]
+        macOS: ["macos-26"]
     steps:
       - uses: actions/checkout@v4.2.2
       - name: Install gpg
