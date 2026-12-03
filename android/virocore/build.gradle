@@ -70,11 +70,28 @@ android {
     packagingOptions {
         // x86 is currently not supported, so do not copy over these resources
         exclude '**/x86/**'
+        // sharedCode/jniLibs carries two copies of FreeType per ABI. The renderer
+        // links the one whose SONAME it records in DT_NEEDED (arm64:
+        // libfreetype.so, armeabi-v7a: libfreetyped.so); the other is never
+        // loaded, so leave it out of the AAR.
+        exclude 'lib/arm64-v8a/libfreetyped.so'
+        exclude 'lib/armeabi-v7a/libfreetype.so'
+        // libreactvisioncca.so calls renderer symbols (VROMatrix4f, VROVector3f, ...)
+        // without a DT_NEEDED on libviro_renderer.so, so it only loads as a
+        // dependency of a renderer that links it. CMake links it only when the
+        // ReactVisionCCA headers are checked out next to this repo (see
+        // sharedCode/CMakeLists.txt); otherwise dlopen fails on those symbols,
+        // so the library is left out instead of shipping one that cannot load.
+        def rvccaHeader = ['spatial', 'reactvisioncca'].collect {
+            file("../../../${it}/include/ReactVisionCCA/RVCCACloudAnchorProvider.h")
+        }.find { it.exists() }
+        if (rvccaHeader == null) {
+            exclude '**/libreactvisioncca.so'
+        }
 
         pickFirst 'lib/armeabi-v7a/libBulletDynamics.so'
         pickFirst 'lib/armeabi-v7a/libgvr.so'
         pickFirst 'lib/armeabi-v7a/libgvr_audio.so'
-        pickFirst 'lib/armeabi-v7a/libfreetyped.so'
         pickFirst 'lib/armeabi-v7a/libBulletCollision.so'
         pickFirst 'lib/armeabi-v7a/libLinearMath.so'
         pickFirst 'lib/armeabi-v7a/libvrapi.so'
@@ -82,7 +99,6 @@ android {
         pickFirst 'lib/arm64-v8a/libBulletDynamics.so'
         pickFirst 'lib/arm64-v8a/libgvr.so'
         pickFirst 'lib/arm64-v8a/libgvr_audio.so'
-        pickFirst 'lib/arm64-v8a/libfreetyped.so'
         pickFirst 'lib/arm64-v8a/libBulletCollision.so'
         pickFirst 'lib/arm64-v8a/libLinearMath.so'
         pickFirst 'lib/arm64-v8a/libvrapi.so'
