@@ -46,6 +46,8 @@
 #include "VROOpenXRPanelCompositor.h"
 #include "VROOpenXRRenderQuality.h"
 #include "VRORivePanel.h"
+#include "VROHandOcclusionOpenXR.h"
+#include "VROHandJointsOpenXR.h"
 
 class VRORendererConfiguration;
 class VRODriverOpenGLAndroidOpenXR;
@@ -136,6 +138,12 @@ public:
      */
     void triggerHaptic(int hand, float amplitude, float durationSec);
     void setHandTrackingEnabled(bool enabled);
+    /*
+     Report hand joints to ViroViewOpenXR.onNativeHandJoints(float[]) once per
+     rendered frame while hand tracking is on. Off by default, so frames do no
+     joint work until a listener is attached. Callable from any thread.
+     */
+    void setHandJointsEnabled(bool enabled) { _handJointsEnabled = enabled; }
 
     // Render-thread API: native producers can promote a textured panel into a
     // compositor-managed quad/cylinder layer, instead of the scene projection.
@@ -189,6 +197,27 @@ public:
     // Render thread. sessionReady is false before the session exists and
     // after teardown; the other fields are then zero or false.
     VROOpenXRCompositorPanelCapabilities getCompositorPanelCapabilities() const;
+
+    /**
+     * Let the user's real hands show through virtual content in passthrough:
+     * each eye, the tracked hands are drawn depth-only before the scene, so
+     * whatever is behind them is never written and the passthrough hand shows.
+     * Off by default. Only draws while passthrough and hand tracking are both
+     * on (otherwise a no-op, logged once). Safe from any thread; applies on the
+     * next frame.
+     */
+    void setHandOcclusionEnabled(bool enabled);
+    /**
+     * Hand geometry: Mesh (XR_FB_hand_tracking_mesh, the default) or Capsules
+     * built from the joints. Mesh falls back to Capsules when the extension is
+     * absent.
+     */
+    void setHandOcclusionMode(VROHandOcclusionMode mode);
+    /**
+     * Grow the hand geometry by this many millimetres (default 2) so tracking
+     * misfit does not leave slivers of the real hand covered.
+     */
+    void setHandOcclusionInflateMm(float mm);
 
     /*
      Per-eye swapchain dimensions, or 0 until the session has created them.
@@ -409,6 +438,7 @@ private:
     bool            _eyeGazeAvailable         = false;  // XR_EXT_eye_gaze_interaction present
     bool            _eyeGazeSupported         = false;  // system actually has eye tracking (Quest Pro)
     bool            _boundaryVisibilityAvailable = false;  // XR_META_boundary_visibility present
+    bool            _handMeshAvailable        = false;  // XR_FB_hand_tracking_mesh present
 
     // The boundary is suppressed while passthrough is submitted and shown again
     // when it is not; the runtime refuses suppression without passthrough.
@@ -498,6 +528,19 @@ private:
     // when only valid, not tracked). Weak: the scene controller owns it.
     std::weak_ptr<VROARScene>                     _arScene;
 
+    // Draws the tracked hands depth-only ahead of each eye's scene pass, via
+    // the render context's depth prepass. Always present; off until enabled.
+    std::shared_ptr<VROHandOcclusionOpenXR>       _handOcclusion;
+
+    // Per-frame joints for ViroViewOpenXR's hand joints listener. The buffer,
+    // the Java array (a global ref) and the method id are made once on the
+    // render thread and reused, so a reported frame allocates nothing.
+    VROHandJointsOpenXR _handJoints;
+    std::atomic<bool>   _handJointsEnabled { false };
+    jfloatArray         _handJointsArray    = nullptr;
+    jmethodID           _onHandJointsMethod = nullptr;
+
+
     // ── Java callback (onDrawFrame) ───────────────────────────────────────────
     JavaVM  *_jvm      = nullptr;
     jobject  _jview    = nullptr;  // global ref to ViroViewOpenXR instance
@@ -539,6 +582,9 @@ private:
     void notifyInputFocus(bool focused);
     // ViroViewOpenXR.onNativeRoomMoved, column-major.
     void notifyRoomMoved(const VROMatrix4f &move);
+    // Locate the hands for the listener and call into Java. Render thread only.
+    void reportHandJoints(XrTime time);
+    void releaseHandJointsArray(JNIEnv *env);
     void renderFrame();
     // Replaces _appSpace and returns the old one, for the caller to destroy once
     // this frame's layers are submitted; XR_NULL_HANDLE when the recentre failed.

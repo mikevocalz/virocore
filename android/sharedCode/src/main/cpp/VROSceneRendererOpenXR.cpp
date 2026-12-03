@@ -28,6 +28,7 @@
 #include "VROARSessionOpenXR.h"
 #include "VRONode.h"
 #include "VRONodeCamera.h"
+#include "VRORenderContext.h"
 #include "VROARScene.h"
 #include "VROSceneController.h"
 #include "VROLog.h"
@@ -83,6 +84,7 @@ static constexpr const char *const kOptionalExtensions[] = {
     XR_META_BOUNDARY_VISIBILITY_EXTENSION_NAME, // hide the boundary while passthrough shows the room
     XR_FB_RENDER_MODEL_EXTENSION_NAME,          // real controller GLBs from the runtime (Quest Touch / Touch Plus / Touch Pro)
     XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME, // optional native curved panels
+    XR_FB_HAND_TRACKING_MESH_EXTENSION_NAME,    // skinned hand mesh for hand occlusion (capsules without it)
 
     // CL-H: co-location. All three are needed and none of them is optional to
     // each other — an anchor has to be STORABLE before it can be SHARABLE, and
@@ -287,6 +289,33 @@ VROSceneRendererOpenXR::VROSceneRendererOpenXR(VRORendererConfiguration config,
     // platform (GVR, OVR) does the equivalent in their constructor.
     _renderer = std::make_shared<VRORenderer>(config, _inputController);
 
+    // Hand occlusion shares the input controller's hand trackers (null when
+    // hand tracking is unavailable, in which case it never draws). The base
+    // render pass calls the prepass per eye, right after clearing its target —
+    // the HDR target on Quest, not the swapchain, so it cannot live here in
+    // renderEye().
+    _handOcclusion = std::make_shared<VROHandOcclusionOpenXR>();
+    _handOcclusion->init(_instance, _handMeshAvailable,
+                         _inputController->getLocateHandJointsFn(),
+                         _inputController->getHandTracker(0),
+                         _inputController->getHandTracker(1));
+    // The joints listener reads through the same trackers.
+    _handJoints.init(_inputController->getLocateHandJointsFn(),
+                     _inputController->getHandTracker(0),
+                     _inputController->getHandTracker(1));
+    {
+        std::weak_ptr<VROHandOcclusionOpenXR> handOcclusion_w = _handOcclusion;
+        _renderer->getRenderContext()->setDepthPrepass(
+            [handOcclusion_w](const VRORenderContext &context, std::shared_ptr<VRODriver> &driver) {
+                std::shared_ptr<VROHandOcclusionOpenXR> handOcclusion = handOcclusion_w.lock();
+                if (handOcclusion) {
+                    handOcclusion->renderDepth(
+                        context.getProjectionMatrix().multiply(context.getViewMatrix()), driver);
+                }
+            });
+    }
+
+
     // Give the renderer a point of view so the culling camera tracks the head.
     // With none, VRORenderer::updateCamera falls back to position (0,0,0) — the
     // app-space origin. That was survivable while the origin sat at head height,
@@ -427,6 +456,8 @@ bool VROSceneRendererOpenXR::initOpenXR() {
                     _renderModelAvailable = true;
                 if (strcmp(optExt, XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME) == 0)
                     _cylinderLayerAvailable = true;
+                if (strcmp(optExt, XR_FB_HAND_TRACKING_MESH_EXTENSION_NAME) == 0)
+                    _handMeshAvailable = true;
                 break;
             }
         }
@@ -1616,6 +1647,25 @@ void VROSceneRendererOpenXR::setHandTrackingEnabled(bool enabled) {
     }
 }
 
+void VROSceneRendererOpenXR::setHandOcclusionEnabled(bool enabled) {
+    if (_handOcclusion) {
+        _handOcclusion->setEnabled(enabled);
+    }
+    ALOGV("setHandOcclusionEnabled: %s", enabled ? "true" : "false");
+}
+
+void VROSceneRendererOpenXR::setHandOcclusionMode(VROHandOcclusionMode mode) {
+    if (_handOcclusion) {
+        _handOcclusion->setMode(mode);
+    }
+}
+
+void VROSceneRendererOpenXR::setHandOcclusionInflateMm(float mm) {
+    if (_handOcclusion) {
+        _handOcclusion->setInflateMm(mm);
+    }
+}
+
 void VROSceneRendererOpenXR::setSceneController(
         std::shared_ptr<VROSceneController> sceneController) {
     VROSceneRenderer::setSceneController(sceneController);
@@ -2225,9 +2275,16 @@ void VROSceneRendererOpenXR::renderLoop() {
         }
     }
 
+    // The hand occlusion GL objects belong to this context; free them while
+    // it is still current. They are recreated if the render thread restarts.
+    if (_handOcclusion) {
+        _handOcclusion->destroyGL();
+    }
+
     // onDestroy tears resources down after joining this thread, when the GL
     // context is no longer current. Complete panel work before releasing it.
     if (_panelCompositor) _panelCompositor->finishPendingGpuWork();
+    releaseHandJointsArray(env);
     _jvm->DetachCurrentThread();
     eglMakeCurrent(_eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     ALOGV("Render thread exited");
@@ -2430,6 +2487,59 @@ void VROSceneRendererOpenXR::notifyRoomMoved(const VROMatrix4f &move) {
     if (attached) _jvm->DetachCurrentThread();
 }
 
+// Called once per rendered frame, after input, on the render thread, which the
+// render loop attached to the JVM. The joints are located at the frame's
+// predicted display time in _appSpace, the space the views and the scene use,
+// so a joint position is a scene (world) position.
+void VROSceneRendererOpenXR::reportHandJoints(XrTime time) {
+    if (!_handJointsEnabled || !_inputController || !_inputController->isHandTrackingEnabled()) {
+        _handJoints.reset();
+        return;
+    }
+    if (!_handJoints.update(_appSpace, time)) {
+        return;
+    }
+    JNIEnv *env = nullptr;
+    if (_jvm->GetEnv((void **)&env, JNI_VERSION_1_6) != JNI_OK || env == nullptr) {
+        return;
+    }
+    if (_handJointsArray == nullptr) {
+        jfloatArray local = env->NewFloatArray(VROHandJointsOpenXR::kFloatCount);
+        if (local == nullptr) {
+            env->ExceptionClear();
+            return;
+        }
+        _handJointsArray = (jfloatArray)env->NewGlobalRef(local);
+        env->DeleteLocalRef(local);
+        jclass cls = env->GetObjectClass(_jview);
+        _onHandJointsMethod = env->GetMethodID(cls, "onNativeHandJoints", "([F)V");
+        env->DeleteLocalRef(cls);
+        if (_onHandJointsMethod == nullptr) {
+            env->ExceptionClear();
+        }
+    }
+    if (_onHandJointsMethod == nullptr) {
+        return;
+    }
+    env->SetFloatArrayRegion(_handJointsArray, 0, VROHandJointsOpenXR::kFloatCount,
+                             _handJoints.data());
+    env->CallVoidMethod(_jview, _onHandJointsMethod, _handJointsArray);
+    if (env->ExceptionCheck()) {
+        // A throwing listener must not take the render thread down with it.
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+    }
+}
+
+void VROSceneRendererOpenXR::releaseHandJointsArray(JNIEnv *env) {
+    if (env && _handJointsArray) {
+        env->DeleteGlobalRef(_handJointsArray);
+    }
+    _handJointsArray    = nullptr;
+    _onHandJointsMethod = nullptr;
+    _handJoints.reset();
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Frame render
 // ──────────────────────────────────────────────────────────────────────────────
@@ -2625,6 +2735,16 @@ void VROSceneRendererOpenXR::renderFrame() {
             _inputController->onProcess(_session, _appSpace,
                                          frameState.predictedDisplayTime,
                                          _renderer->getCamera());
+        }
+
+        reportHandJoints(frameState.predictedDisplayTime);
+
+        // Locate the hands at this frame's predicted display time (the time
+        // the views were located at) for the depth prepass in each eye.
+        if (_handOcclusion) {
+            bool handTracking = _inputController && _inputController->isHandTrackingEnabled();
+            _handOcclusion->update(_appSpace, frameState.predictedDisplayTime,
+                                   _passthroughEnabled && handTracking);
         }
 
         for (uint32_t eye = 0; eye < 2; ++eye) {

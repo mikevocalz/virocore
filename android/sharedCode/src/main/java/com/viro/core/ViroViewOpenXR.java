@@ -118,6 +118,7 @@ public class ViroViewOpenXR extends ViroView {
     private StartupListener mStartupListener;
     private volatile InputFocusListener mInputFocusListener;
     private volatile RoomMoveListener mRoomMoveListener;
+    private volatile HandJointsListener mHandJointsListener;
     private Application mApplication; // for unregistering ActivityLifecycleCallbacks
     private boolean mResumed = false;  // tracks renderer.onResume / onPause balance
     private ViroMediaRecorder mMediaRecorder; // lazily created; see getRecorder()
@@ -141,6 +142,9 @@ public class ViroViewOpenXR extends ViroView {
     // manifest meta-data (OpenXRRenderQualityManifest), which itself defaults
     // to OpenXRRenderQuality.DEFAULT. Read once, in initRenderer().
     private OpenXRRenderQuality mRenderQuality = null;
+    private Boolean mPendingHandOcclusionEnabled = null;
+    private Boolean mPendingHandOcclusionUseMesh = null;
+    private Float mPendingHandOcclusionInflateMm = null;
 
     // ── Constructors ─────────────────────────────────────────────────────────────
 
@@ -266,6 +270,7 @@ public class ViroViewOpenXR extends ViroView {
         if (mPendingHandTrackingEnabled != null) {
             mNativeRenderer.setHandTrackingEnabled(mPendingHandTrackingEnabled);
         }
+        mNativeRenderer.setHandJointsEnabled(mHandJointsListener != null);
         if (mPendingPassthroughStyle != null) {
             float[] s = mPendingPassthroughStyle;
             mNativeRenderer.setPassthroughStyle(s[0], s[1], s[2], s[3], s[4]);
@@ -276,6 +281,15 @@ public class ViroViewOpenXR extends ViroView {
         if (mPendingFoveationLevel != null) {
             mNativeRenderer.setFoveationLevel(mPendingFoveationLevel[0],
                                               mPendingFoveationLevel[1] != 0);
+        }
+        if (mPendingHandOcclusionUseMesh != null) {
+            mNativeRenderer.setHandOcclusionMode(mPendingHandOcclusionUseMesh);
+        }
+        if (mPendingHandOcclusionInflateMm != null) {
+            mNativeRenderer.setHandOcclusionInflateMm(mPendingHandOcclusionInflateMm);
+        }
+        if (mPendingHandOcclusionEnabled != null) {
+            mNativeRenderer.setHandOcclusionEnabled(mPendingHandOcclusionEnabled);
         }
 
         // Notify caller that the renderer is ready. Posted async to keep the
@@ -487,6 +501,47 @@ public class ViroViewOpenXR extends ViroView {
         mPendingHandTrackingEnabled = enabled;
         if (mNativeRenderer != null) {
             mNativeRenderer.setHandTrackingEnabled(enabled);
+        }
+    }
+
+    /**
+     * Let the user's real hands show through virtual content in passthrough. Each
+     * frame the tracked hands are drawn into the depth buffer only, before the
+     * scene, so virtual content behind a hand is not drawn and the passthrough
+     * hand shows. Off by default. Only takes effect while passthrough and hand
+     * tracking are both enabled; otherwise a no-op. Can be toggled at runtime.
+     *
+     * @param enabled {@code true} to cut the hands out of virtual content.
+     */
+    public void setHandOcclusionEnabled(boolean enabled) {
+        mPendingHandOcclusionEnabled = enabled;
+        if (mNativeRenderer != null) {
+            mNativeRenderer.setHandOcclusionEnabled(enabled);
+        }
+    }
+
+    /**
+     * Hand geometry used for hand occlusion: {@code "mesh"} (default) for the
+     * runtime's skinned hand mesh (XR_FB_hand_tracking_mesh, falling back to
+     * capsules when absent), or {@code "capsules"} for capsules built from the
+     * hand joints. Unknown values are treated as {@code "mesh"}.
+     */
+    public void setHandOcclusionMode(String mode) {
+        boolean useMesh = !"capsules".equals(mode);
+        mPendingHandOcclusionUseMesh = useMesh;
+        if (mNativeRenderer != null) {
+            mNativeRenderer.setHandOcclusionMode(useMesh);
+        }
+    }
+
+    /**
+     * Grow the hand occlusion geometry by this many millimetres (default 2), so
+     * small tracking misfit does not leave slivers of the real hand covered.
+     */
+    public void setHandOcclusionInflateMm(float mm) {
+        mPendingHandOcclusionInflateMm = mm;
+        if (mNativeRenderer != null) {
+            mNativeRenderer.setHandOcclusionInflateMm(mm);
         }
     }
 
@@ -929,6 +984,97 @@ public class ViroViewOpenXR extends ViroView {
 
     public void setRoomMoveListener(RoomMoveListener listener) {
         mRoomMoveListener = listener;
+    }
+
+    /**
+     * Layout of the array a {@link HandJointsListener} receives. It mirrors
+     * VROHandJointsOpenXR.h. Each hand takes {@link #FLOATS_PER_HAND} floats,
+     * left hand at {@link #LEFT_HAND_OFFSET}, right at {@link #RIGHT_HAND_OFFSET}:
+     * <ul>
+     *   <li>{@code [hand + ACTIVE]}: 1 while the runtime tracks the hand
+     *       ({@code XrHandJointLocationsEXT.isActive}), else 0 and every joint is 0.</li>
+     *   <li>{@code [jointOffset(hand, j) + POSITION_X .. POSITION_Z]}: position in
+     *       metres, in scene (world) coordinates.</li>
+     *   <li>{@code [jointOffset(hand, j) + ORIENTATION_X .. ORIENTATION_W]}: orientation quaternion.</li>
+     *   <li>{@code [jointOffset(hand, j) + RADIUS]}: joint radius in metres.</li>
+     *   <li>{@code [jointOffset(hand, j) + FLAGS]}: the joint's {@code XrSpaceLocationFlags};
+     *       {@link #FLAG_POSITION_VALID} is set when the position can be used.</li>
+     * </ul>
+     * Joint indices {@code j} follow {@code XrHandJointEXT} (XR_EXT_hand_tracking,
+     * XR_HAND_JOINT_SET_DEFAULT_EXT): {@link #JOINT_PALM} 0, {@link #JOINT_WRIST} 1,
+     * then thumb metacarpal, proximal, distal, tip (2-5), index metacarpal,
+     * proximal, intermediate, distal, tip (6-10), middle (11-15), ring (16-20)
+     * and little (21-25).
+     */
+    public static final class HandJoints {
+        private HandJoints() {}
+
+        public static final int JOINT_COUNT     = 26;
+        public static final int FLOATS_PER_JOINT = 9;
+        public static final int FLOATS_PER_HAND = 1 + JOINT_COUNT * FLOATS_PER_JOINT;
+        public static final int FLOAT_COUNT     = 2 * FLOATS_PER_HAND;
+        public static final int LEFT_HAND_OFFSET  = 0;
+        public static final int RIGHT_HAND_OFFSET = FLOATS_PER_HAND;
+
+        public static final int ACTIVE        = 0;
+        public static final int POSITION_X    = 0;
+        public static final int POSITION_Y    = 1;
+        public static final int POSITION_Z    = 2;
+        public static final int ORIENTATION_X = 3;
+        public static final int ORIENTATION_Y = 4;
+        public static final int ORIENTATION_Z = 5;
+        public static final int ORIENTATION_W = 6;
+        public static final int RADIUS        = 7;
+        public static final int FLAGS         = 8;
+
+        public static final int FLAG_ORIENTATION_VALID   = 0x1;
+        public static final int FLAG_POSITION_VALID      = 0x2;
+        public static final int FLAG_ORIENTATION_TRACKED = 0x4;
+        public static final int FLAG_POSITION_TRACKED    = 0x8;
+
+        public static final int JOINT_PALM  = 0;
+        public static final int JOINT_WRIST = 1;
+
+        /** Index of joint {@code joint}'s first float for the hand starting at {@code handOffset}. */
+        public static int jointOffset(int handOffset, int joint) {
+            return handOffset + 1 + joint * FLOATS_PER_JOINT;
+        }
+    }
+
+    /**
+     * Receives both hands' joints once per rendered frame while hand tracking is
+     * on, on the render thread. Frames where neither hand is tracked are not
+     * delivered, except the first one after tracking is lost, so a listener can
+     * clear its hands. {@code joints} is laid out as {@link HandJoints} describes.
+     * The array is reused for every frame: read it during the call, and copy
+     * what must outlive it. Keep the callback short; it delays the frame.
+     */
+    public interface HandJointsListener {
+        void onHandJoints(float[] joints);
+    }
+
+    /**
+     * Set the hand joints listener, or {@code null} to stop the reports. With no
+     * listener the renderer does no per-frame joint work for it. Quest only; a
+     * runtime without XR_EXT_hand_tracking never calls the listener.
+     */
+    public void setHandJointsListener(HandJointsListener listener) {
+        mHandJointsListener = listener;
+        if (mNativeRenderer != null) {
+            mNativeRenderer.setHandJointsEnabled(listener != null);
+        }
+    }
+
+    /**
+     * Called by native code on the render thread with the reused joints array.
+     *
+     * @hide
+     */
+    void onNativeHandJoints(float[] joints) {
+        HandJointsListener listener = mHandJointsListener;
+        if (listener != null) {
+            listener.onHandJoints(joints);
+        }
     }
 
     /**
