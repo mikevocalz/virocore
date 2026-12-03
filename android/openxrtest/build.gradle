@@ -26,7 +26,11 @@ android {
             minifyEnabled false
         }
         release {
-            minifyEnabled false
+            // Production settings: R8 shrinking with the renderer AAR's
+            // consumer rules. CI builds this to prove they are complete.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
         }
     }
 }

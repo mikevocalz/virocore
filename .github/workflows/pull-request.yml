@@ -24,6 +24,12 @@ jobs:
         run: |
           ./gradlew :viroreact:assembleDebug
         working-directory: ./android
+      - name: Minified release build (R8)
+        # openxrtest minifies with the renderer AAR's consumer rules, so R8 fails
+        # here if a JNI-used class is unkept or a missing class is unaccounted for.
+        run: |
+          ./gradlew :openxrtest:assembleRelease
+        working-directory: ./android
       - name: Upload result ViroCore
         uses: actions/upload-artifact@v4.6.0
         with:

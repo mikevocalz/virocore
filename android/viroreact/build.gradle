@@ -16,6 +16,8 @@ android {
 
     defaultConfig {
         minSdkVersion 24
+        // JNI keep rules and the GVR SDK rules, applied to apps that minify.
+        consumerProguardFiles '../sharedCode/consumer-rules.pro'
         targetSdkVersion 36
 
         ndk {
