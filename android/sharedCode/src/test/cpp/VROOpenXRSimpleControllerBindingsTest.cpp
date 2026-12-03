@@ -5,11 +5,13 @@
 #include <set>
 #include <string>
 
-// Host-only test, using the checked-in OpenXR headers:
-// c++ -std=c++14 -Iandroid/sharedCode/src/main/cpp \
-//   -Iandroid/sharedCode/src/main/cpp/include \
-//   android/sharedCode/src/test/cpp/VROOpenXRSimpleControllerBindingsTest.cpp \
-//   -o /tmp/viro-simple-bindings-test && /tmp/viro-simple-bindings-test
+// Host-only test, using the checked-in OpenXR headers. Run via
+// tools/run-host-tests.sh, or from the repo root (one command line):
+//   c++ -std=c++14 -Iandroid/sharedCode/src/main/cpp
+//       -Iandroid/sharedCode/src/main/cpp/include
+//       android/sharedCode/src/test/cpp/VROOpenXRSimpleControllerBindingsTest.cpp
+//       -o /tmp/viro-simple-bindings-test
+//   /tmp/viro-simple-bindings-test
 int main() {
     auto action = [](uintptr_t value) { return reinterpret_cast<XrAction>(value); };
     const VROOpenXRSimpleControllerActions actions{

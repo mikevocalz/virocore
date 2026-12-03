@@ -223,6 +223,7 @@ private:
     bool            _sessionRunning        = false;
     bool            _passthroughEnabled    = false;
     bool            _handTrackingAvailable = false;  // XR_EXT_hand_tracking present
+    bool            _handTrackingSupported = false;  // system reports supportsHandTracking
     bool            _handAimExtAvailable   = false;  // XR_FB_hand_tracking_aim present
     bool            _planeDetectionAvailable = false;  // XR_EXT_plane_detection present
     bool            _fbSceneAvailable         = false;  // XR_FB_scene present

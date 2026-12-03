@@ -517,6 +517,25 @@ bool VROSceneRendererOpenXR::initOpenXR() {
               (int)_eyeGazeAvailable, (int)_eyeGazeSupported);
     }
 
+    // ── Probe hand-tracking support ───────────────────────────────────────────
+    // Same reasoning as eye gaze: a runtime may enumerate XR_EXT_hand_tracking
+    // on a system that cannot track hands (spec: supportsHandTracking == false
+    // makes xrCreateHandTrackerEXT return XR_ERROR_FEATURE_UNSUPPORTED). Ask the
+    // system first so initHandTracking skips tracker creation instead of
+    // failing it.
+    if (_handTrackingAvailable) {
+        XrSystemHandTrackingPropertiesEXT handProps = {
+            XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT
+        };
+        XrSystemProperties systemProps = { XR_TYPE_SYSTEM_PROPERTIES };
+        systemProps.next = &handProps;
+        if (XR_SUCCEEDED(xrGetSystemProperties(_instance, _systemId, &systemProps))) {
+            _handTrackingSupported = (handProps.supportsHandTracking == XR_TRUE);
+        }
+        ALOGV("Hand tracking: extension=%d supported=%d",
+              (int)_handTrackingAvailable, (int)_handTrackingSupported);
+    }
+
     return true;
 }
 
@@ -675,7 +694,7 @@ bool VROSceneRendererOpenXR::createSession() {
 }
 
 bool VROSceneRendererOpenXR::initHandTracking() {
-    if (!_handTrackingAvailable || !_inputController) return false;
+    if (!_handTrackingAvailable || !_handTrackingSupported || !_inputController) return false;
     bool ok = _inputController->initHandTracking(_instance, _session, _handAimExtAvailable);
     ALOGV("Hand tracking init: %s (aim ext: %s)", ok ? "OK" : "FAILED",
           _handAimExtAvailable ? "yes" : "no");
