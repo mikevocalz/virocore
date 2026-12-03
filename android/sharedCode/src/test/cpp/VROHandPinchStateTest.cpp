@@ -1,7 +1,9 @@
-// Host-only test for VROHandPinchState. Run via tools/run-host-tests.sh, or:
-//   c++ -std=c++14 -Wall -Wextra -Werror -Iandroid/sharedCode/src/main/cpp \
-//     android/sharedCode/src/test/cpp/VROHandPinchStateTest.cpp -o /tmp/pinch-test \
-//     && /tmp/pinch-test
+// Host-only test for VROHandPinchState. Run via tools/run-host-tests.sh, or
+// from the repo root (one command line; no trailing backslashes here, since
+// GCC's -Wcomment rejects a // comment that continues onto the next line):
+//   c++ -std=c++14 -Wall -Wextra -Werror -Iandroid/sharedCode/src/main/cpp
+//       android/sharedCode/src/test/cpp/VROHandPinchStateTest.cpp -o /tmp/pinch-test
+//   /tmp/pinch-test
 #include "VROHandPinchState.h"
 #include <cstdio>
 #include <cstdlib>
