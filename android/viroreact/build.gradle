@@ -104,7 +104,7 @@ dependencies {
     implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
     implementation 'androidx.media3:media3-exoplayer-smoothstreaming:1.11.1'
     implementation project(':libs:gvr')
-    implementation 'com.google.ar:core:1.51.0'
+    implementation 'com.google.ar:core:1.57.0'
     implementation 'com.google.protobuf.nano:protobuf-javanano:3.0.0-alpha-7'
     // OpenXR loader (artifact ID openxr_loader_for_android, not openxr_loader_android).
     // Provides libopenxr_loader.so (arm64-v8a) and the OpenXR headers via Prefab.
