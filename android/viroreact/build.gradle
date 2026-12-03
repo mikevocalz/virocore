@@ -84,6 +84,12 @@ android {
         // loaded, so leave it out of the AAR.
         exclude 'lib/arm64-v8a/libfreetyped.so'
         exclude 'lib/armeabi-v7a/libfreetype.so'
+        // viroar's jniLibs carry an x86_64 ARCore stub, but the renderer is not built
+        // for x86_64: there are no x86_64 Bullet, FreeType or GVR prebuilts in
+        // sharedCode/jniLibs. An x86_64 folder holding only the stub gives an
+        // x86_64 device no renderer, and com.google.ar:core already ships its own
+        // x86_64 stub, so drop the folder.
+        exclude 'lib/x86_64/**'
         // libreactvisioncca.so calls renderer symbols (VROMatrix4f, VROVector3f, ...)
         // without a DT_NEEDED on libviro_renderer.so, so it only loads as a
         // dependency of a renderer that links it. CMake links it only when the
