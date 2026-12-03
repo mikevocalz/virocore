@@ -51,6 +51,8 @@ NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/A
 [[ -d "$NDK_DIR" ]] || { echo "ERROR: NDK $NDK_VER not found at $NDK_DIR"; exit 1; }
 ELF_REPORT="$(mktemp)"
 python3 scripts/verify-aar-elf.py --ndk "$NDK_DIR" --api 24 --json "$ELF_REPORT" "android/$AAR_PATH"
+echo "==> Checking every Java native method has a JNI export"
+python3 scripts/verify-aar-jni.py --ndk "$NDK_DIR" "android/$AAR_PATH"
 
 cp "android/$AAR_PATH" "$OUT_DIR/viro_renderer-release.aar"
 

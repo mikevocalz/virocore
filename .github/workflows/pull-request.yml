@@ -24,6 +24,13 @@ jobs:
         run: |
           ./gradlew :viroreact:assembleDebug
         working-directory: ./android
+      - name: JNI exports
+        # Every native method in the debug AAR's classes must be exported by its
+        # .so files; a missing one only fails at runtime with UnsatisfiedLinkError.
+        run: |
+          NDK_VER="$(sed -nE 's/^[[:space:]]*ndkVersion[[:space:]]*=?[[:space:]]*"([0-9.]+)".*/\1/p' viroreact/build.gradle | head -1)"
+          python3 ../scripts/verify-aar-jni.py --ndk "$ANDROID_HOME/ndk/$NDK_VER" viroreact/build/outputs/aar/viroreact-debug.aar
+        working-directory: ./android
       - name: Minified release build (R8)
         # openxrtest minifies with the renderer AAR's consumer rules, so R8 fails
         # here if a JNI-used class is unkept or a missing class is unaccounted for.
