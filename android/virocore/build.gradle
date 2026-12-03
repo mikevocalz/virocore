@@ -43,9 +43,16 @@ android {
             res.srcDirs = ['../sharedCode/src/main/res']
             assets.srcDirs = ['../sharedCode/src/main/assets']
 
-            // Package both the /sharedCode jniLibs viroar's build/natives libs into the AAR
-            jniLibs.srcDirs = ['../sharedCode/src/main/jniLibs', '../viroar/build/natives/jni']
+            // sharedCode's prebuilt libraries; viroar's libviro_arcore.so is added per
+            // variant below
+            jniLibs.srcDirs = ['../sharedCode/src/main/jniLibs']
             manifest.srcFile '../sharedCode/src/main/AndroidManifest.xml'
+        }
+        debug {
+            jniLibs.srcDirs += ['../viroar/build/natives/debug/jni']
+        }
+        release {
+            jniLibs.srcDirs += ['../viroar/build/natives/release/jni']
         }
     }
 
@@ -170,3 +177,10 @@ tasks.whenTaskAdded { task ->
 }
 
 apply from: "../shaders.gradle"
+
+// libviro_arcore.so comes from viroar's AAR for the same variant; extract it
+// before this module merges its native libraries.
+tasks.configureEach { task ->
+    if (task.name == 'mergeDebugJniLibFolders') task.dependsOn ':viroar:extractDebugNativeLibraries'
+    if (task.name == 'mergeReleaseJniLibFolders') task.dependsOn ':viroar:extractReleaseNativeLibraries'
+}

@@ -52,24 +52,18 @@ dependencies {
     implementation "androidx.appcompat:appcompat:1.8.0"
 }
 
-// Extract the .so files (libviro_arcore.so) for each architecture and place them in the build/natives
-// directory
-task extractNativeLibraries() {
-    doFirst {
-        copy {
-            from zipTree('build/outputs/aar/viroar-release.aar')
-            into('build/natives')
+// Extract libviro_arcore.so (and the ARCore stub next to it) from each variant's
+// AAR into build/natives/<variant>/jni. viroreact and virocore add that folder to
+// the matching variant's jniLibs and make their jni merge depend on it, so a
+// debug renderer AAR carries a debug libviro_arcore.so instead of none at all.
+['Debug', 'Release'].each { variant ->
+    def lower = variant.toLowerCase()
+    tasks.register("extract${variant}NativeLibraries", Sync) {
+        dependsOn "bundle${variant}Aar"
+        from({ zipTree(file("build/outputs/aar/viroar-${lower}.aar")) }) {
             include 'jni/**/*'
         }
-    }
-}
-
-// We have to add dependencies to Android tasks in this deferred way because these tasks
-// are dynamically generated.
-tasks.whenTaskAdded { task ->
-    if (task.name == 'assembleRelease') {
-        //task.dependsOn ':sharedCode:assembleRelease'
-        task.finalizedBy 'extractNativeLibraries'
+        into "build/natives/${lower}"
     }
 }
 
