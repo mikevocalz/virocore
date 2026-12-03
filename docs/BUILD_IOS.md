@@ -1,6 +1,6 @@
 # Building ViroKit for iOS
 
-CI builds the shared `ViroKit` scheme with Xcode 16.4 on macOS 15.
+CI builds the shared `ViroKit` scheme with Xcode 26.6 on the macos-26 runner image.
 Install Xcode command-line tools and CocoaPods, then from the repository root:
 
 ```sh

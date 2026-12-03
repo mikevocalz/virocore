@@ -52,7 +52,9 @@ public:
      */
     bool createActionSet(XrInstance instance, XrSession session,
                          bool eyeGazeSupported = false,
-                         bool handInteractionSupported = false);
+                         bool handInteractionSupported = false,
+                         bool bdControllerSupported = false,
+                         bool bdUltraControllerSupported = false);
 
     /*
      * Destroy controller action spaces. Call before xrDestroySession.
@@ -230,6 +232,10 @@ private:
     XrAction _leftPinchAction      = XR_NULL_HANDLE;
     XrAction _rightPinchAction     = XR_NULL_HANDLE;
     bool     _handInteractionEnabled = false;
+    // XR_BD_controller_interaction / XR_BD_ultra_controller_interaction enabled:
+    // the bytedance interaction profiles are suggested only when they are.
+    bool     _bdControllerEnabled      = false;
+    bool     _bdUltraControllerEnabled = false;
     bool     _prevHandPinchLeft    = false;
     bool     _prevHandPinchRight   = false;
     // ── Select ownership (look to target, pinch to select) ────────────────────

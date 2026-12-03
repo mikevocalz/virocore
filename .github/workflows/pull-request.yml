@@ -14,7 +14,7 @@ jobs:
       - name: set up JDK
         uses: actions/setup-java@v4
         with:
-          distribution: "adopt"
+          distribution: "temurin"
           java-version: 17
 
       - name: Install rive-runtime host build dependencies
@@ -23,6 +23,19 @@ jobs:
       - name: assemble ViroCore
         run: |
           ./gradlew :viroreact:assembleDebug
+        working-directory: ./android
+      - name: JNI exports
+        # Every native method in the debug AAR's classes must be exported by its
+        # .so files; a missing one only fails at runtime with UnsatisfiedLinkError.
+        run: |
+          NDK_VER="$(sed -nE 's/^[[:space:]]*ndkVersion[[:space:]]*=?[[:space:]]*"([0-9.]+)".*/\1/p' viroreact/build.gradle | head -1)"
+          python3 ../scripts/verify-aar-jni.py --ndk "$ANDROID_HOME/ndk/$NDK_VER" viroreact/build/outputs/aar/viroreact-debug.aar
+        working-directory: ./android
+      - name: Minified release build (R8)
+        # openxrtest minifies with the renderer AAR's consumer rules, so R8 fails
+        # here if a JNI-used class is unkept or a missing class is unaccounted for.
+        run: |
+          ./gradlew :openxrtest:assembleRelease
         working-directory: ./android
       - name: Upload result ViroCore
         uses: actions/upload-artifact@v4.6.0
@@ -47,7 +60,7 @@ jobs:
       - name: Install JDK
         uses: actions/setup-java@v4
         with:
-          distribution: "adopt"
+          distribution: "temurin"
           java-version: 17
       - name: Install rive-runtime host build dependencies
         # build_rive.sh bootstraps premake from source; on Linux that needs libuuid headers.
@@ -97,8 +110,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        xcode: ["16.4"]
-        macOS: ["macos-15"]
+        # macos-15 (arm64) jobs stopped being picked up on 2026-12-02: six attempts
+        # in a row ended "not acquired by Runner of type hosted". macos-26 is the
+        # current macos-latest image, and Xcode 26.6 is its default Xcode.
+        xcode: ["26.6"]
+        macOS: ["macos-26"]
     steps:
       - uses: actions/checkout@v4.2.2
       - name: Install gpg
