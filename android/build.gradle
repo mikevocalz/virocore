@@ -1,6 +1,9 @@
 buildscript {
     repositories {
-        mavenCentral()
+        mavenCentral {
+            // The Android Gradle plugin and com.android.tools artifacts are served by Google.
+            content { excludeGroupByRegex 'com[.]android[.]tools([.].*)?' }
+        }
         google()
     }
     dependencies {
