@@ -1,5 +1,9 @@
 # Release Notes
 
+## v3.5.0-moyo.1
+
+The renderer uses the 3.5.0 release on both Android and Apple. Android reads the fork version from `VERSION` in shallow CI checkouts. ViroKit advertises 3.5.0, build 3501, and the podspec carries the fork revision. The Intel world-mesh test links against the same Bullet headers as the renderer.
+
 ## v3.5.0
 
 **Quest draws the wearer's hands as an outline and can ask for Space Setup, a drag can report without moving, Android plays video as an emission map, the web build takes camera planes and caps its frame rate, and a round of renderer and input fixes.**

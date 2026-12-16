@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## v3.5.0-moyo.1
+
+The renderer uses the 3.5.0 release on both Android and Apple. Android reads the fork version from `VERSION` in shallow CI checkouts. ViroKit advertises 3.5.0, build 3501, and the podspec carries the fork revision. The Intel world-mesh test links against the same Bullet headers as the renderer.
+
 ## v3.5.0-moyo.0 — mikevocalz/virocore fork
 
 Merged ReactVision v3.5.0. Preserves the fork’s per-frame hand joints listener alongside the upstream throttled hand update API. Both use the active application space.
