@@ -660,6 +660,10 @@ target_link_libraries( # Specifies the target library.
                        "-Wl,-z,max-page-size=16384"
         )
 
+# Some JNI sources include openxr_platform.h before VROSceneRendererOpenXR.h.
+# Enable the camera timestamp extension on the first include in every source.
+target_compile_definitions(viro_renderer PRIVATE XR_USE_TIMESPEC)
+
 # rive-runtime, linked statically with hidden symbols (arm64-v8a only). See
 # docs/RIVE_RUNTIME.md and android/rive/ViroRive.cmake.
 # VRORivePanel's own sources use C++17 (std::variant); the rest of viro_renderer is C++14

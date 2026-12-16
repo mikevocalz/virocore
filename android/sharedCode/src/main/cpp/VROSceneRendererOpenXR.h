@@ -39,7 +39,9 @@
 // (XrSwapchainImageOpenGLESKHR, XrGraphicsBindingOpenGLESAndroidKHR, etc.)
 #define XR_USE_GRAPHICS_API_OPENGL_ES
 #define XR_USE_PLATFORM_ANDROID
+#ifndef XR_USE_TIMESPEC
 #define XR_USE_TIMESPEC   // xrConvertTimespecTimeToTimeKHR, for camera frame timestamps
+#endif
 #include <time.h>
 
 #include <EGL/egl.h>
