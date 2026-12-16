@@ -12,6 +12,9 @@
 #include <cstring>
 #include "VROLog.h"
 #include "VROInputPresenterOpenXR.h"
+#include "VRONode.h"
+#include "VROPortal.h"
+#include "VROScene.h"
 #include "VROVector3f.h"
 #include "VROCamera.h"
 #include "VROTime.h"
@@ -84,9 +87,13 @@ void VROInputControllerOpenXR::destroyActionSet() {
 
 bool VROInputControllerOpenXR::createActionSet(XrInstance instance, XrSession session,
                                                bool eyeGazeSupported,
-                                               bool handInteractionSupported) {
+                                               bool handInteractionSupported,
+                                               bool bdControllerSupported,
+                                               bool bdUltraControllerSupported) {
     _eyeGazeEnabled        = eyeGazeSupported;
     _handInteractionEnabled = handInteractionSupported;
+    _bdControllerEnabled      = bdControllerSupported;
+    _bdUltraControllerEnabled = bdUltraControllerSupported;
     _instance       = instance;  // captured for logActiveInteractionProfiles()
 
 #ifndef NDEBUG
@@ -266,6 +273,13 @@ bool VROInputControllerOpenXR::createActionSet(XrInstance instance, XrSession se
 
     bool anyProfileAccepted = false;
     for (auto *profileStr : kInteractionProfiles) {
+        // The bytedance profiles belong to vendor extensions; suggesting them
+        // on a runtime that did not enable those extensions is not valid.
+        if (strcmp(profileStr, "/interaction_profiles/bytedance/pico4s_controller") == 0) {
+            if (!_bdUltraControllerEnabled) continue;
+        } else if (strncmp(profileStr, "/interaction_profiles/bytedance/", 32) == 0) {
+            if (!_bdControllerEnabled) continue;
+        }
         XrInteractionProfileSuggestedBinding suggestion = {
             XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING
         };
@@ -907,6 +921,8 @@ void VROInputControllerOpenXR::onProcess(XrSession session, XrSpace baseSpace,
     }
 
     for (const auto &edge : _pendingButtons) {
+        pinput("OpenXR button edge source=%d state=%d (%zu controller delegates)",
+               edge.first, (int) edge.second, _delegates.size());
         if (edge.first == ViroOculus::MenuButton) {
             // The palm pinch may come from either hand, so it is not dropped
             // with the left ray.
@@ -918,7 +934,9 @@ void VROInputControllerOpenXR::onProcess(XrSession session, XrSpace baseSpace,
             VROInputControllerBase::onButtonEvent(edge.first, edge.second);
         }
 
-        // A short pulse on press, so a click reads as having landed. The left and
+        // A short pulse on press, so a click reads as having landed. It follows the
+        // press being detected, not its delivery: the pulse says nothing about
+        // whether any handler heard the click. The left and
         // right vibration output actions have been bound since this controller was
         // written but had no caller anywhere, which is why every click, drag and
         // collision in a Quest scene was silent.
@@ -1046,6 +1064,7 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
         _prevMenuGesture = pressed;
     };
 
+    _handJoints.clear();
     bool menuGesture = false;
     for (int hand = 0; hand < 2; ++hand) {
         const int source = (hand == 0) ? ViroOculus::LeftController : ViroOculus::Controller;
@@ -1095,6 +1114,11 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
 
         if (_aimExtEnabled && (aimState.status & XR_HAND_TRACKING_AIM_MENU_PRESSED_BIT_FB)) {
             menuGesture = true;
+        }
+
+        // For onHandUpdate: the joints located above, not located again.
+        if (_captureHandJoints) {
+            _handJoints.setHand(hand, jointLocs);
         }
 
         // ── Aim pose extraction (FB aim ext preferred, joint-derived fallback)
@@ -1269,12 +1293,24 @@ void VROInputControllerOpenXR::queueButtonEvent(int source, VROEventDelegate::Cl
 void VROInputControllerOpenXR::notifyMenuButton(VROEventDelegate::ClickState state,
                                                 bool completed) {
     const std::vector<float> noPosition;
+    const bool released = state == VROEventDelegate::ClickState::ClickUp;
     for (std::shared_ptr<VROEventDelegate> delegate : _delegates) {
         delegate->onClick(ViroOculus::MenuButton, nullptr, state, noPosition);
-        if (completed && state == VROEventDelegate::ClickState::ClickUp) {
+        if (completed && released) {
             delegate->onClick(ViroOculus::MenuButton, nullptr,
                               VROEventDelegate::ClickState::Clicked, noPosition);
         }
+    }
+
+    // The scene root hears it too, so an application has a second route to the menu
+    // button besides ViroController. No other node does: the button is not aimed at
+    // anything. ClickDown and ClickUp only, never Clicked: a scene's onClick (placing
+    // an object where the wearer points, say) must not fire for the menu button, and
+    // onClickState still sees the press and the release.
+    std::shared_ptr<VRONode> root = _scene ? _scene->getRootNode() : nullptr;
+    std::shared_ptr<VROEventDelegate> rootDelegate = root ? root->getEventDelegate() : nullptr;
+    if (rootDelegate && rootDelegate->isEventEnabled(VROEventDelegate::EventAction::OnClick)) {
+        rootDelegate->onClick(ViroOculus::MenuButton, root, state, noPosition);
     }
 }
 
@@ -1628,10 +1664,21 @@ void VROInputControllerOpenXR::updateLaserViz(int source,
     auto hit = getHitResultForSource(source);
     // While this source drags, its hit is frozen on purpose (it anchors the drag), so ending
     // the laser there pinned it to where the drag began while the hand moved on. Follow the
-    // dragged node instead.
+    // grab point on the dragged node instead: a node grabbed away from its origin (a large
+    // drawing surface) would otherwise pull the laser to its origin. A ReportOnly node, or a
+    // FixedToPlane node with no plane (a blocker that holds a node still), never moves, and the
+    // plane case also swaps its grab point for its origin, so for those the laser follows the
+    // ray at the press's reach.
     auto drag = getDraggedObject(source);
+    bool nodeStays = false;
     if (drag && drag->_draggedNode) {
-        hitPoint = drag->_draggedNode->getWorldPosition();
+        VRODragType type = drag->_draggedNode->getDragType();
+        nodeStays = type == VRODragType::ReportOnly
+                 || (type == VRODragType::FixedToPlane && drag->_draggedNode->getDragPlaneNormal().isZero());
+    }
+    if (drag && drag->_draggedNode && !nodeStays) {
+        hitPoint = drag->_draggedNode->getWorldPosition()
+                 + (drag->_originalHitLocation - drag->_originalDraggedNodePosition);
     } else if (drag) {
         hitPoint = origin + forward.scale(drag->_draggedDistanceFromController);
     } else if (hit) {

@@ -1,18 +1,33 @@
 # Release Notes
 
-## v3.3.0
+## v3.5.0-moyo.1
 
-**Android materials gain `emissionColor`, `emissionTexture` and `reflectiveTexture`, as on iOS. On the web, AR gets the tracker's point cloud and draws it as native does, cameras take a field of view, materials take emission and reflection, and the gaze reticle is gone.** The web build ships in `@reactvision/viro-web-renderer` 1.4.0, and the native build in `@reactvision/react-viro` 3.3.0. iOS behaves as in 3.2.3.
+The renderer uses the 3.5.0 release on both Android and Apple. Android reads the fork version from `VERSION` in shallow CI checkouts. ViroKit advertises 3.5.0, build 3501, and the podspec carries the fork revision. The Intel world-mesh test links against the same Bullet headers as the renderer.
 
-### Android
+## v3.5.0
 
-- **`Material.setImmutableColor` and `setImmutableTexture` (ViroReact only)** set a named channel at once on the calling thread, as the immutable constructor does. ViroReact's material manager uses them for `emissionColor`, `emissionTexture` and `reflectiveTexture`, which the queued setters never delivered to the copies it puts on nodes.
+**Quest draws the wearer's hands as an outline and can ask for Space Setup, a drag can report without moving, Android plays video as an emission map, the web build takes camera planes and caps its frame rate, and a round of renderer and input fixes.**
 
-### Web (`wasm/`)
+### Quest (OpenXR)
 
-- **AR point cloud:** `viroARSetPointCloud` puts the tracker's feature points on every AR frame, so `VROARFrame::getPointCloud()` returns them as on iOS and Android, and `viroARDisplayPointCloud` draws them with a fixed-particle emitter, as `VROARScene::displayPointCloud` does. The web build draws its own default point texture.
-- **Cameras:** `viroSetCameraFieldOfView`.
-- **Materials:** `viroSetMaterialEmissionColor`, and emission and reflective texture channels.
-- **No reticle:** the web points with a mouse or a finger.
+- **Hand outline:** `ViroViewOpenXR.setHandOutlineEnabled`, drawn over virtual content from the hand-occlusion geometry.
+- **Space Setup:** `ViroViewOpenXR.requestSpaceSetup(SpaceSetupListener)` through `XR_FB_scene_capture`, answered once on the UI thread; the room is queried again on the next frame when it completes.
+- **The laser ends at the grab point while dragging,** and no longer sticks during a drag that leaves its node in place.
 
-Every new export sits beside the existing ones; none changes a signature.
+### Input
+
+- **`VRODragType::ReportOnly`:** the node stays put and the drag is reported.
+- **Taps reach the scene on Android** (`ViroTouchGestureListener`), go to what is under the finger on phones and the web, and a handler-less node under a rotated parent no longer takes them.
+
+### Rendering
+
+- **Android: video as an emission map** (`VROShaderFactory::createEmissiveEGLImageModifier`).
+- **`vec2` and texture shader uniforms survive a material copy;** Android can set `vec2` (`Material.setShaderUniform(String, float, float)`).
+- **Rough metal under HDR lighting is smooth,** PBR with a custom surface modifier keeps its colour, text atlas rows no longer overlap (OpenGL and Metal), particle explosions draw, and a glTF mesh sharing a buffer view no longer overruns its descriptor.
+- **Android: leaving a scene with a `ViroGameLoop` no longer crashes.**
+
+### Web
+
+- **`viroUpdateTextureFromYuv` and `viroSetSourceTextureRotation`:** camera planes converted and turned on the GPU.
+- **`viroSetMaxFrameRate`** and **`viroSetShaderOverrides`** (overrides that can be cleared and re-applied).
+- **A portal's sky shows through its doorway from outside.**

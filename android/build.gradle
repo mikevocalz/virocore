@@ -1,19 +1,20 @@
 buildscript {
-    ext.kotlin_version = '1.8.21'
     repositories {
-        mavenCentral()
+        mavenCentral {
+            // The Android Gradle plugin and com.android.tools artifacts are served by Google.
+            content { excludeGroupByRegex 'com[.]android[.]tools([.].*)?' }
+        }
         google()
     }
     dependencies {
-        classpath 'com.android.tools.build:gradle:8.2.0'
-        classpath 'com.github.dcendents:android-maven-gradle-plugin:2.1'
-        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.0"
+        classpath 'com.android.tools.build:gradle:9.5.3'
     }
 }
 
 allprojects {
     group = 'com.viroCommunity'
-    version = getTagVersion()
+    // A shallow checkout may have no tags, or only an older upstream release.
+    version = rootProject.file('../VERSION').text.trim()
     repositories {
         mavenCentral()
         google()
@@ -26,9 +27,4 @@ allprojects {
 
 task clean(type: Delete) {
     delete rootProject.buildDir
-}
-
-static def getTagVersion() {
-    def process = "git describe --tags".execute()
-    return process.text.toString().trim()
 }

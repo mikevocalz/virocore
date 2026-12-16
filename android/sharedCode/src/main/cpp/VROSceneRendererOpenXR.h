@@ -31,11 +31,18 @@
 #include <thread>
 #include <atomic>
 #include <vector>
+#include <mutex>
+#include <cmath>
+#include <functional>
 
 // Must be defined before openxr_platform.h to enable OpenGL ES + Android types
 // (XrSwapchainImageOpenGLESKHR, XrGraphicsBindingOpenGLESAndroidKHR, etc.)
 #define XR_USE_GRAPHICS_API_OPENGL_ES
 #define XR_USE_PLATFORM_ANDROID
+#ifndef XR_USE_TIMESPEC
+#define XR_USE_TIMESPEC   // xrConvertTimespecTimeToTimeKHR, for camera frame timestamps
+#endif
+#include <time.h>
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -48,6 +55,7 @@
 #include "VRORivePanel.h"
 #include "VROHandOcclusionOpenXR.h"
 #include "VROHandJointsOpenXR.h"
+#include "VROHandUpdateOpenXR.h"
 
 class VRORendererConfiguration;
 class VRODriverOpenGLAndroidOpenXR;
@@ -104,6 +112,16 @@ public:
     void setVRModeEnabled(bool enabled) {}
     // Any thread: the render thread applies it at its next frame.
     void recenterTracking();
+
+    /*
+     Ask Horizon OS to run Space Setup (XR_FB_scene_capture). `callback` gets a
+     VROARSessionOpenXR::SceneCaptureStatus as an int and the XrResult, exactly
+     once: Unsupported (2) when the runtime has no XR_FB_scene_capture or there
+     is no room-model session, Busy when a request is already waiting, Failed
+     with the XrResult, or Completed. A request still waiting when the session
+     is destroyed is answered Failed with XR_ERROR_SESSION_LOST. Renderer thread.
+     */
+    void requestSpaceSetup(std::function<void(int status, int xrResult)> callback);
 
     // Wire up the Quest MR (AR) session when the scene is a VROARScene. For a
     // plain VR (VROScene) this behaves exactly like the base implementation.
@@ -197,6 +215,12 @@ public:
     // Render thread. sessionReady is false before the session exists and
     // after teardown; the other fields are then zero or false.
     VROOpenXRCompositorPanelCapabilities getCompositorPanelCapabilities() const;
+    /**
+     * Report the hand joints to ViroViewOpenXR.onNativeHandUpdate (see
+     * VROHandUpdateOpenXR). Off by default; while off nothing is copied or
+     * sent. Safe from any thread; applies on the next frame.
+     */
+    void setHandUpdateEnabled(bool enabled);
 
     /**
      * Let the user's real hands show through virtual content in passthrough:
@@ -207,6 +231,13 @@ public:
      * next frame.
      */
     void setHandOcclusionEnabled(bool enabled);
+    /**
+     * Draw the tracked hands as a white outline over all virtual content, so a
+     * hand behind a panel still shows. Same conditions and threading as hand
+     * occlusion, independent of it; the hand geometry follows
+     * setHandOcclusionMode and its inflate.
+     */
+    void setHandOutlineEnabled(bool enabled);
     /**
      * Hand geometry: Mesh (XR_FB_hand_tracking_mesh, the default) or Capsules
      * built from the joints. Mesh falls back to Capsules when the extension is
@@ -234,6 +265,26 @@ public:
     void onPause();
     void onStop();
     void onDestroy();
+
+    /*
+     The head (VIEW space) in _appSpace at a CLOCK_MONOTONIC time in
+     nanoseconds: out = [qx, qy, qz, qw, px, py, pz]. For pairing a passthrough
+     camera frame, which arrives 20-40 ms after it was exposed, with where the
+     head was then. False without XR_KHR_convert_timespec_time or a valid pose.
+     */
+    bool locateHeadAtMonotonicNs(int64_t monotonicNs, float out[7]);
+
+    /*
+     For compositing a passthrough camera frame under the recorded (left) eye:
+     the row-major 3x3 homography taking the eye image's NDC (x, y in [-1, 1],
+     +y up) to the camera image's UV (u right, v down, [0, 1]), through a plane
+     2 m ahead. lens* and K are the camera's pose on the headset and its
+     intrinsics; the head is located at the frame's time. False while
+     passthrough is off or the head cannot be placed.
+     */
+    bool passthroughBackgroundTransform(int64_t monotonicNs, const float lensRotation[4],
+                                        const float lensTranslation[3], const float K[4],
+                                        int width, int height, float outH[9]);
     void onSurfaceCreated(jobject surface)  {}  // OpenXR owns the display surface
     void onSurfaceChanged(jobject surface, VRO_INT w, VRO_INT h) {}
     void onSurfaceDestroyed() {}
@@ -271,7 +322,7 @@ private:
         uint16_t        apiMinor           = 0;
         uint32_t        apiPatch           = 0;
         bool            androidCreateInstanceEnabled = false;
-        bool            passthroughAvailable         = false;  // XR_FB_passthrough
+        bool            passthroughAvailable         = false;  // usable FB layer or environment alpha blending
         bool            displayRefreshRateAvailable  = false;  // XR_FB_display_refresh_rate
         bool            handTrackingAvailable        = false;  // XR_EXT_hand_tracking
         bool            handAimExtAvailable          = false;  // XR_FB_hand_tracking_aim
@@ -369,6 +420,7 @@ private:
     bool _foveationAvailable            = false;  // XR_FB_foveation present + fns loaded
     bool _eyeTrackedFoveationAvailable  = false;  // XR_META_foveation_eye_tracked present
     bool _swapchainUpdateStateAvailable = false;  // XR_FB_swapchain_update_state present
+    bool _foveationConfigurationAvailable = false;  // XR_FB_foveation_configuration present
     PFN_xrCreateFoveationProfileFB  _pfnCreateFoveationProfile  = nullptr;
     PFN_xrDestroyFoveationProfileFB _pfnDestroyFoveationProfile = nullptr;
     PFN_xrUpdateSwapchainFB         _pfnUpdateSwapchain         = nullptr;
@@ -432,9 +484,21 @@ private:
     bool            _handTrackingAvailable = false;  // XR_EXT_hand_tracking present
     bool            _handAimExtAvailable   = false;  // XR_FB_hand_tracking_aim present
     bool            _planeDetectionAvailable = false;  // XR_EXT_plane_detection present
+    bool            _timespecConversionAvailable = false;  // XR_KHR_convert_timespec_time present
+    PFN_xrConvertTimespecTimeToTimeKHR _xrConvertTimespecTimeToTime = nullptr;
+    XrSpace         _headSpace  = XR_NULL_HANDLE;  // VIEW, for locating the head at a camera frame's time
+    std::mutex      _eyeCacheMutex;
+    XrFovf          _leftEyeFov = {};
+    float           _ipd = 0.063f;
+    bool            _eyeCacheValid = false;
     bool            _fbSceneAvailable         = false;  // XR_FB_scene present
     bool            _fbSpatialEntityAvailable = false;  // XR_FB_spatial_entity present
     bool            _fbSpatialQueryAvailable  = false;  // XR_FB_spatial_entity_query present
+    bool            _fbSceneCaptureAvailable  = false;  // XR_FB_scene_capture present
+    bool            _fbSpatialStorageAvailable   = false;  // XR_FB_spatial_entity_storage present
+    bool            _fbSpatialSharingAvailable   = false;  // XR_FB_spatial_entity_sharing present
+    bool            _metaSpatialSharingAvailable = false;  // XR_META_spatial_entity_sharing present
+    bool            _metaGroupSharingAvailable   = false;  // XR_META_spatial_entity_group_sharing present
     bool            _eyeGazeAvailable         = false;  // XR_EXT_eye_gaze_interaction present
     bool            _eyeGazeSupported         = false;  // system actually has eye tracking (Quest Pro)
     bool            _boundaryVisibilityAvailable = false;  // XR_META_boundary_visibility present
@@ -448,6 +512,8 @@ private:
     XrBoundaryVisibilityMETA _boundaryVisibility = XR_BOUNDARY_VISIBILITY_NOT_SUPPRESSED_META;
     uint32_t        _boundaryRequestCooldown = 0;  // frames until the next request
     bool            _handInteractionAvailable = false;  // XR_EXT_hand_interaction present (Android XR)
+    bool            _bdControllerAvailable      = false;  // XR_BD_controller_interaction present (PICO)
+    bool            _bdUltraControllerAvailable = false;  // XR_BD_ultra_controller_interaction present (PICO 4 Ultra)
     bool            _renderModelAvailable     = false;  // XR_FB_render_model enabled + supportsRenderModelLoading
     bool            _alphaBlendAvailable      = false;  // view config supports ALPHA_BLEND env blend
 
@@ -544,6 +610,9 @@ private:
     // ── Java callback (onDrawFrame) ───────────────────────────────────────────
     JavaVM  *_jvm      = nullptr;
     jobject  _jview    = nullptr;  // global ref to ViroViewOpenXR instance
+
+    // Hand joints for ViroViewOpenXR.onNativeHandUpdate; holds _jview until onDestroy.
+    std::shared_ptr<VROHandUpdateOpenXR> _handUpdate;
 
     // ── Init / teardown helpers ───────────────────────────────────────────────
     bool initOpenXR();           // xrCreateInstance, xrGetSystem
