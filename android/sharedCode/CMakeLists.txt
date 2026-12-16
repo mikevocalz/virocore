@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.4.1)
+cmake_minimum_required(VERSION 3.22.1)
 
 # Due to some changes, we need to increase the recursion depth to 1024:
 # https://github.com/jeremyong/Selene/issues/167#issuecomment-267751122

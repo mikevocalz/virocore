@@ -21,8 +21,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      ESKIU_VERSION: "0.14.0"
-      ESKIU_ARCHIVE_SHA256: "4d6bb09c9995991e32c178fd5d4bcdd85e4652c750ce4f578c386fd5e8f2eb50"
+      ESKIU_VERSION: "0.17.0"
+      ESKIU_ARCHIVE_SHA256: "44745cd93018ec1aac3d6dbb2f39cc1f2bd977b3f5593908e7e2e329a7a92556"
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned Eskiu

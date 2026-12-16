@@ -261,7 +261,9 @@ VROSceneRendererOpenXR::VROSceneRendererOpenXR(VRORendererConfiguration config,
     _driver = _openxrDriver;  // base class std::shared_ptr<VRODriverOpenGLAndroid>
     _inputController = std::make_shared<VROInputControllerOpenXR>(_openxrDriver);
     _inputController->createActionSet(_instance, _session, _eyeGazeSupported,
-                                      _handInteractionAvailable);
+                                      _handInteractionAvailable,
+                                      _bdControllerAvailable,
+                                      _bdUltraControllerAvailable);
     initHandTracking();  // no-op if XR_EXT_hand_tracking not available on this device
     if (_renderModelAvailable) {
         // Real controller models from the runtime; without this every hand
@@ -463,6 +465,8 @@ bool VROSceneRendererOpenXR::initOpenXR() {
                     _runtimeInfo.displayRefreshRateAvailable = true;
                 if (strcmp(optExt, XR_FB_FOVEATION_EXTENSION_NAME) == 0)
                     _foveationAvailable = true;
+                if (strcmp(optExt, XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME) == 0)
+                    _foveationConfigurationAvailable = true;
                 if (strcmp(optExt, "XR_META_foveation_eye_tracked") == 0)
                     _eyeTrackedFoveationAvailable = true;
                 if (strcmp(optExt, XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME) == 0)
@@ -479,6 +483,14 @@ bool VROSceneRendererOpenXR::initOpenXR() {
                     _cylinderLayerAvailable = true;
                 if (strcmp(optExt, XR_FB_HAND_TRACKING_MESH_EXTENSION_NAME) == 0)
                     _handMeshAvailable = true;
+                if (strcmp(optExt, XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME) == 0)
+                    _fbSpatialStorageAvailable = true;
+                if (strcmp(optExt, XR_FB_SPATIAL_ENTITY_SHARING_EXTENSION_NAME) == 0)
+                    _fbSpatialSharingAvailable = true;
+                if (strcmp(optExt, XR_META_SPATIAL_ENTITY_SHARING_EXTENSION_NAME) == 0)
+                    _metaSpatialSharingAvailable = true;
+                if (strcmp(optExt, XR_META_SPATIAL_ENTITY_GROUP_SHARING_EXTENSION_NAME) == 0)
+                    _metaGroupSharingAvailable = true;
                 break;
             }
         }
@@ -489,6 +501,10 @@ bool VROSceneRendererOpenXR::initOpenXR() {
             if (strcmp(ext.extensionName, kPicoControllerExtensions[i]) == 0) {
                 enabledExts.push_back(kPicoControllerExtensions[i]);
                 ALOGV("PICO controller extension enabled: %s", kPicoControllerExtensions[i]);
+                if (strcmp(kPicoControllerExtensions[i], "XR_BD_controller_interaction") == 0)
+                    _bdControllerAvailable = true;
+                if (strcmp(kPicoControllerExtensions[i], "XR_BD_ultra_controller_interaction") == 0)
+                    _bdUltraControllerAvailable = true;
                 break;
             }
         }
@@ -787,7 +803,10 @@ bool VROSceneRendererOpenXR::createSession() {
     logRuntimeDiagnostics();
 
     // Try to enable passthrough (optional — graceful degradation if unavailable)
-    initPassthrough();
+    // Resolve the FB entry points only when that extension was enabled.
+    // An Android XR runtime may offer passthrough through ALPHA_BLEND alone.
+    const bool hasPassthroughLayer = initPassthrough();
+    _runtimeInfo.passthroughAvailable = hasPassthroughLayer || _alphaBlendAvailable;
     initBoundaryVisibility();
 
     // Create the Quest MR (AR) session if a plane source is available. Two
@@ -801,6 +820,12 @@ bool VROSceneRendererOpenXR::createSession() {
         _arSession = std::make_shared<VROARSessionOpenXR>();
         bool ext = _planeDetectionAvailable &&
                    _arSession->initPlaneDetection(_instance, _session, _appSpace);
+        // Shared frames mark anchors STORABLE (FB_spatial_entity_storage) and
+        // SHARABLE (FB_spatial_entity_sharing), then share them to a group
+        // (META_spatial_entity_sharing + META_spatial_entity_group_sharing).
+        _arSession->setSharedFrameExtensionsEnabled(
+            _fbSpatialStorageAvailable && _fbSpatialSharingAvailable &&
+            _metaSpatialSharingAvailable && _metaGroupSharingAvailable);
         bool fb  = fbSceneUsable &&
                    _arSession->initSceneDetection(_instance, _session, _appSpace);
         if (!ext && !fb) {
@@ -1190,7 +1215,10 @@ bool VROSceneRendererOpenXR::createSwapchains() {
 
     // Initialise fixed foveation once swapchains exist. Non-fatal on failure:
     // a runtime without FB_foveation simply renders unfoveated.
-    if (_foveationAvailable && _swapchainUpdateStateAvailable) {
+    // setFoveationLevel chains XrFoveationLevelProfileCreateInfoFB, which comes
+    // from XR_FB_foveation_configuration, so all three extensions are required.
+    if (_foveationAvailable && _foveationConfigurationAvailable &&
+        _swapchainUpdateStateAvailable) {
         if (initFoveation()) {
             // Default LOW + dynamic keeps the periphery of panel text legible;
             // the larger eye buffer still leaves GPU headroom on Quest 3S. The
@@ -1441,7 +1469,8 @@ bool VROSceneRendererOpenXR::initFoveation() {
 }
 
 bool VROSceneRendererOpenXR::setFoveationLevel(VROFoveationLevel level, bool dynamic) {
-    if (!_foveationAvailable || _pfnCreateFoveationProfile == nullptr) return false;
+    if (!_foveationAvailable || !_foveationConfigurationAvailable ||
+        _pfnCreateFoveationProfile == nullptr) return false;
 
     XrFoveationLevelFB xrLevel;
     switch (level) {
@@ -1485,9 +1514,14 @@ bool VROSceneRendererOpenXR::setFoveationLevel(VROFoveationLevel level, bool dyn
 
 // ── Passthrough (XR_FB_passthrough) ───────────────────────────────────────────
 bool VROSceneRendererOpenXR::initPassthrough() {
-    // Extension functions are NOT direct API calls — they must be loaded via
-    // xrGetInstanceProcAddr. The extension guard (XR_FB_passthrough) was already
-    // checked during instance creation; if we reach here it was enabled.
+    // Extension functions are NOT direct API calls; they are loaded through
+    // xrGetInstanceProcAddr, which only succeeds for extensions enabled at
+    // instance creation. Check the enable flag first instead of relying on that
+    // lookup failing on runtimes without XR_FB_passthrough.
+    if (!_runtimeInfo.passthroughAvailable) {
+        ALOGV("XR_FB_passthrough not enabled; passthrough disabled");
+        return false;
+    }
 
     auto loadFn = [&](const char *name, void **fn) -> bool {
         XrResult r = xrGetInstanceProcAddr(_instance, name, (PFN_xrVoidFunction *)fn);
