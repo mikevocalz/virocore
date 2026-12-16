@@ -1297,8 +1297,16 @@ public class ARScene extends Scene {
     private com.viro.core.internal.PassthroughCameraFeed.Listener mImageTrackingListener;
 
     /** Set by ViroViewOpenXR when this scene runs on a headset. */
-    void setHeadsetContext(Context context) {
-        mHeadsetContext = context == null ? null : context.getApplicationContext();
+    synchronized void setHeadsetContext(Context context) {
+        if (context == null) {
+            stopHeadsetImageTracking();
+            mHeadsetContext = null;
+            return;
+        }
+        mHeadsetContext = context.getApplicationContext();
+    }
+
+    void onHeadsetSessionAttached() {
         // Targets added before the scene reached the headset start searching now.
         if (mNativeRef != 0 && nativeIsOpenXRSession(mNativeRef) && nativeHasImageTargets(mNativeRef)) {
             startHeadsetImageTracking();
@@ -1339,7 +1347,9 @@ public class ARScene extends Scene {
             public void onError(String message) {
                 Log.w("Viro", "Image targets on this headset need its passthrough camera: " + message);
                 synchronized (ARScene.this) {
-                    mImageTrackingListener = null;
+                    if (mImageTrackingListener == this) {
+                        mImageTrackingListener = null;
+                    }
                 }
             }
         };

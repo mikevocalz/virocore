@@ -271,7 +271,7 @@ public class ViroViewOpenXR extends ViroView {
 
         // If a Scene was set before the renderer was ready, apply it now.
         if (mCurrentScene != null) {
-            mNativeRenderer.setSceneController(mCurrentScene.mNativeRef, 0.5f);
+            attachScene(mCurrentScene);
         }
 
         // Re-apply passthrough / hand-tracking props that were set before the
@@ -811,15 +811,30 @@ public class ViroViewOpenXR extends ViroView {
         if (scene == mCurrentScene) {
             return;
         }
+        if (mCurrentScene instanceof ARScene) {
+            ((ARScene) mCurrentScene).setHeadsetContext(null);
+        }
         super.setScene(scene);
         if (scene instanceof ARScene) {
-            // Image targets and recording read the passthrough camera, which needs a context.
             ((ARScene) scene).setHeadsetContext(getContext());
         }
         // If the renderer is not yet initialized (waiting for host Activity to
         // resume), the scene is applied later inside initRenderer().
         if (mNativeRenderer != null) {
-            mNativeRenderer.setSceneController(scene.mNativeRef, 0.5f);
+            attachScene(scene);
+        }
+    }
+
+    private void attachScene(Scene scene) {
+        mNativeRenderer.setSceneController(scene.mNativeRef, 0.5f);
+        if (scene instanceof ARScene) {
+            // PlatformUtil enqueues the native session attachment on this same FIFO.
+            // Return to the UI thread before checking targets or opening the camera.
+            mRenderQueue.queueEvent(() -> post(() -> {
+                if (!mDestroyed && mCurrentScene == scene) {
+                    ((ARScene) scene).onHeadsetSessionAttached();
+                }
+            }));
         }
     }
 
@@ -975,6 +990,9 @@ public class ViroViewOpenXR extends ViroView {
         if (mApplication != null) {
             mApplication.unregisterActivityLifecycleCallbacks(this);
             mApplication = null;
+        }
+        if (mCurrentScene instanceof ARScene) {
+            ((ARScene) mCurrentScene).setHeadsetContext(null);
         }
         super.dispose();
         // Destroying the renderer answers a request the session was waiting on.
