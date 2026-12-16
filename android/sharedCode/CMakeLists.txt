@@ -148,6 +148,7 @@ add_library( # Sets the name of the library.
              ${VIRO_ANDROID_SRC}/VRORivePanel.cpp
              ${VIRO_ANDROID_SRC}/VROHandOcclusionOpenXR.cpp
              ${VIRO_ANDROID_SRC}/VROHandJointsOpenXR.cpp
+             ${VIRO_ANDROID_SRC}/VROHandUpdateOpenXR.cpp
              ${VIRO_ANDROID_SRC}/VROARSessionOpenXR.cpp
              ${VIRO_ANDROID_SRC}/VROARSessionOpenXRSharedFrame.cpp
              ${VIRO_ANDROID_SRC}/Colocation_JNI.cpp
@@ -375,6 +376,7 @@ add_library( # Sets the name of the library.
 
              # AR (Image Tracking)
              ../../ViroRenderer/VROARImageTargetAndroid.cpp
+             ${VIRO_RENDERER_SRC}/VROImageTrackerORB.cpp    # image targets on Quest (passthrough camera)
 
              # Animation
              ${VIRO_RENDERER_SRC}/VROTimingFunction.cpp
