@@ -98,7 +98,8 @@ jobs:
       fail-fast: false
       matrix:
         xcode: ["16.4"]
-        macOS: ["macos-15"]
+        # Keep Xcode 16.4 and cross-compile the arm64 slices on the Intel host.
+        macOS: ["macos-15-intel"]
     steps:
       - uses: actions/checkout@v4.2.2
       - name: Install gpg
