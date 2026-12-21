@@ -106,30 +106,50 @@ public:
         }
     }
 
-    // Frame and eye hooks are implemented by the platform render host.
-    void willRenderFrame(const VRORenderContext &context) override;
-    void didRenderFrame(const VROFrameTimer &timer, const VRORenderContext &context) override;
-    void willRenderEye(const VRORenderContext &context) override;
-    void didRenderEye(const VRORenderContext &context) override;
-    void pause() override;
-    void resume() override;
-    void readGPUType() override;
+    // Metal frame lifecycle is driven by the host's command buffer. Process queued
+    // render-thread work at the frame boundary; eye hooks intentionally reset no GL state.
+    void willRenderFrame(const VRORenderContext &) override {}
+    void didRenderFrame(const VROFrameTimer &timer, const VRORenderContext &) override { _scheduler->processTasks(timer); }
+    void willRenderEye(const VRORenderContext &) override {}
+    void didRenderEye(const VRORenderContext &) override {}
+    void pause() override { _paused = true; }
+    void resume() override { _paused = false; }
+    void readGPUType() override { _gpuType = VROGPUType::Normal; }
     VROGPUType getGPUType() override { return _gpuType; }
-    void readDisplayFramebuffer() override;
-    void setActiveTextureUnit(int unit) override;
-    void bindTexture(int target, int texture) override;
-    void bindTexture(int unit, int target, int texture) override;
+    void readDisplayFramebuffer() override {}
+    // Texture units are a GL binding concept; Metal textures are bound by material slots.
+    void setActiveTextureUnit(int) override {}
+    void bindTexture(int, int) override {}
+    void bindTexture(int, int, int) override {}
     // Metal pipeline state is immutable: cache requested state here for pipeline creation.
     void setDepthWritingEnabled(bool enabled) override { _depthWriteEnabled = enabled; }
     void setDepthReadingEnabled(bool enabled) override { _depthReadEnabled = enabled; }
     void setStencilTestEnabled(bool enabled) override { _stencilTestEnabled = enabled; }
-    void setCullMode(VROCullMode cullMode) override;
+    void setCullMode(VROCullMode cullMode) override {
+        if (!_activeEncoder) return;
+        [_activeEncoder setFrontFacingWinding:MTLWindingCounterClockwise];
+        switch (cullMode) {
+            case VROCullMode::None:  [_activeEncoder setCullMode:MTLCullModeNone]; break;
+            case VROCullMode::Back:  [_activeEncoder setCullMode:MTLCullModeBack]; break;
+            case VROCullMode::Front: [_activeEncoder setCullMode:MTLCullModeFront]; break;
+        }
+    }
     void setRenderTargetColorWritingMask(VROColorMask mask) override { _renderTargetColorMask = mask; }
     void setMaterialColorWritingMask(VROColorMask mask) override { _materialColorMask = mask; }
     void bindShader(std::shared_ptr<VROShaderProgram> program) override { _boundShader = program; }
     void unbindShader() override { _boundShader.reset(); }
-    bool bindRenderTarget(std::shared_ptr<VRORenderTarget> target, VRORenderTargetUnbindOp unbindOp) override;
-    void unbindRenderTarget() override;
+    bool bindRenderTarget(std::shared_ptr<VRORenderTarget> target, VRORenderTargetUnbindOp unbindOp) override {
+        if (!target || _renderTarget == target) return false;
+        if (_renderTarget && unbindOp == VRORenderTargetUnbindOp::Invalidate) _renderTarget->invalidate();
+        target->bind();
+        _renderTarget = target;
+        return true;
+    }
+    void unbindRenderTarget() override {
+        if (_renderTarget) _renderTarget->unbind();
+        _renderTarget.reset();
+        _activeEncoder = nil;
+    }
     VROColorRenderingMode getColorRenderingMode() override { return _colorRenderingMode; }
     void setHasSoftwareGammaPass(bool softwareGamma) override { _softwareGammaPass = softwareGamma; }
     bool hasSoftwareGammaPass() const override { return _softwareGammaPass; }
@@ -290,6 +310,7 @@ private:
     std::shared_ptr<VRORenderTarget> _renderTarget;
     VROGPUType _gpuType = VROGPUType::Normal;
     VROColorRenderingMode _colorRenderingMode = VROColorRenderingMode::NonLinear;
+    bool _paused = false;
     bool _depthWriteEnabled = true;
     bool _depthReadEnabled = true;
     bool _stencilTestEnabled = false;
