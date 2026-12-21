@@ -210,21 +210,6 @@ std::shared_ptr<VROImagePostProcess> VRODriverVisionOS::newMetalPostProcess(
     return postProcess;
 }
 
-// ── Cull mode ─────────────────────────────────────────────────────────────────
-
-void VRODriverVisionOS::setCullMode(VROCullMode cullMode) {
-    id <MTLRenderCommandEncoder> encoder = getActiveEncoder();
-    if (!encoder) { return; }
-    // GLTF (and OpenGL) define CCW as the front face; Metal's default is CW.
-    // Set CCW explicitly so backface culling removes the correct faces.
-    [encoder setFrontFacingWinding:MTLWindingCounterClockwise];
-    switch (cullMode) {
-        case VROCullMode::None:  [encoder setCullMode:MTLCullModeNone];  break;
-        case VROCullMode::Back:  [encoder setCullMode:MTLCullModeBack];  break;
-        case VROCullMode::Front: [encoder setCullMode:MTLCullModeFront]; break;
-    }
-}
-
 // ── Texture substrate ─────────────────────────────────────────────────────────
 
 VROTextureSubstrate *VRODriverVisionOS::newTextureSubstrate(
