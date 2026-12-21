@@ -5,14 +5,17 @@
 #
 # Usage: tools/run-host-tests.sh [CXX]   (defaults to $CXX, then c++)
 set -euo pipefail
+umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CXX_BIN="${1:-${CXX:-c++}}"
 SRC="$ROOT/android/sharedCode/src/main/cpp"
 TESTS="$ROOT/android/sharedCode/src/test/cpp"
-OUT="${TMPDIR:-/tmp}/viro-host-tests.$$"
-mkdir -p "$OUT"
-trap 'rm -rf "$OUT"' EXIT
+
+# mktemp creates a private directory atomically; never build executables under
+# a predictable shared /tmp path that another local user could pre-create.
+OUT="$(mktemp -d "${TMPDIR:-/tmp}/viro-host-tests.XXXXXX")"
+trap 'rm -rf -- "$OUT"' EXIT HUP INT TERM
 
 FLAGS=(-std=c++14 -Wall -Wextra -Werror -I"$SRC" -I"$SRC/include")
 
@@ -26,4 +29,4 @@ for test in VROHandPinchStateTest VROOpenXRSimpleControllerBindingsTest; do
         status=1
     fi
 done
-exit $status
+exit "$status"
