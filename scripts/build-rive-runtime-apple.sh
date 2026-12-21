@@ -25,11 +25,11 @@ build_archive() {
   local build_dir="$PREMAKE_DIR/out/$output"
   local archive="$build_dir/libviro_rive_runtime.a"
   local libs=(
-    "$build_dir/lib rive_pls_renderer.a"
-    "$build_dir/lib rive.a"
-    "$build_dir/lib rive_harfbuzz.a"
-    "$build_dir/lib rive_sheenbidi.a"
-    "$build_dir/lib rive_yoga.a"
+    "$build_dir/librive_pls_renderer.a"
+    "$build_dir/librive.a"
+    "$build_dir/librive_harfbuzz.a"
+    "$build_dir/librive_sheenbidi.a"
+    "$build_dir/librive_yoga.a"
   )
 
   # Rive's build script uses the current working directory for premake5.lua
