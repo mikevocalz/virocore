@@ -892,7 +892,9 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
                     const float dy = thumbTip.pose.position.y - indexTip.pose.position.y;
                     const float dz = thumbTip.pose.position.z - indexTip.pose.position.z;
                     sample      = std::sqrt(dx*dx + dy*dy + dz*dz);
-                    sampleValid = true;
+                    // Validate the measurement before publishing this pose;
+                    // overflow/non-finite joint deltas must use dropout handling.
+                    sampleValid = std::isfinite(sample) && sample >= 0.0f;
                 }
             }
         }
