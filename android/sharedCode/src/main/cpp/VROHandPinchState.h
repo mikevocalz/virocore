@@ -8,6 +8,24 @@ enum class VROHandPinchEdge { None, Down, Up, Cancel };
 // until the press ends. Nothing is latched while released.
 enum class VROHandPinchMetric { None, Strength, Distance };
 
+inline bool VROHandSampleIsValid(VROHandPinchMetric metric, float sample) {
+    return std::isfinite(sample) && sample >= 0.0f &&
+           (metric != VROHandPinchMetric::Strength || sample <= 1.0f);
+}
+
+// The renderer must validate a measurement before replacing the last published
+// ray. Kept generic so this exact publication gate can be covered by host tests.
+template <typename Pose>
+inline bool VROHandAcceptPoseSample(bool sampleValid, const Pose &candidate,
+                                    bool &heldValid, Pose &heldPose) {
+    if (!sampleValid) {
+        return false;
+    }
+    heldPose = candidate;
+    heldValid = true;
+    return true;
+}
+
 class VROHandPinchState {
 public:
     // Pinch starts disarmed to avoid phantom presses when tracking begins
