@@ -10,6 +10,9 @@ enum class VROHandPinchMetric { None, Strength, Distance };
 
 class VROHandPinchState {
 public:
+    // Pinch starts disarmed to avoid phantom presses when tracking begins
+    // mid-gesture. Grab callers may opt into first-sample edge detection.
+    explicit VROHandPinchState(bool initiallyArmed = false) : armed(initiallyArmed) {}
     // Invalid samples (tracking dropout, aim lost, non-finite values) a press
     // survives before it cancels. The caller keeps the last valid pose for the
     // same number of frames so the ray does not jump.
