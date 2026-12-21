@@ -864,7 +864,10 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
                 handAimRot     = xrQuatToVRO(aimState.aimPose.orientation);
                 handAimForward = xrAimForward(aimState.aimPose);
                 sample         = aimState.pinchStrengthIndex;
-                sampleValid    = true;
+                // Treat non-finite/out-of-range runtime values as a dropout
+                // before publishing this pose. The grace window must hold the
+                // last known-good ray instead of moving a drag on bad strength.
+                sampleValid    = std::isfinite(sample) && sample >= 0.0f && sample <= 1.0f;
             }
         } else {
             // Ray: index proximal → tip direction, wrist for position and
