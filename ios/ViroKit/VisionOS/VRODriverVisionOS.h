@@ -113,25 +113,8 @@ public:
 
     // ── VRODriver pure-virtual overrides ─────────────────────────────────────
 
-    // Frame / eye lifecycle — no-op stubs
-    void willRenderFrame(const VRORenderContext &context) override {}
-    void didRenderFrame(const VROFrameTimer &timer, const VRORenderContext &context) override {}
-    void willRenderEye(const VRORenderContext &context) override {}
-    void didRenderEye(const VRORenderContext &context) override {}
-    void pause()  override {}
-    void resume() override {}
-
-    // GPU type
-    void      readGPUType() override {}
-    VROGPUType getGPUType()  override { return VROGPUType::Normal; }
-
-    // Framebuffer read-back — not applicable
-    void readDisplayFramebuffer() override {}
-
-    // Texture-unit / shader binding — OpenGL concepts, no-op for Metal
-    void setActiveTextureUnit(int) override {}
-    void bindTexture(int, int) override {}
-    void bindTexture(int, int, int) override {}
+    // Frame lifecycle, GPU identity, and GL compatibility entry points inherit
+    // the Metal driver's implementations. The CompositorServices host owns the frame.
     // Depth, stencil, culling, masks, and shader selection are inherited from
     // VRODriverMetal and applied by Metal pipeline / encoder state.
 
@@ -158,10 +141,7 @@ public:
     VROColorRenderingMode getColorRenderingMode() override {
         return VROColorRenderingMode::Linear;
     }
-    void setHasSoftwareGammaPass(bool) override {}
-    bool hasSoftwareGammaPass() const   override { return false; }
-
-    // Bloom: the lighting shaders write the bloom buffer to a third colour attachment,
+     // Bloom: the lighting shaders write the bloom buffer to a third colour attachment,
     // VROGaussianBlurRenderPass has a Metal implementation, and the additive blend the
     // choreographer asks for is resolved to post_additive_blend by newImagePostProcess.
     bool isBloomSupported()     override { return true; }
