@@ -119,6 +119,25 @@ void VROInputControllerBase::cancelSource(int source) {
     }
 }
 
+void VROInputControllerBase::cancelButtonSource(int source) {
+    auto captured = _lastClickedNodesBySource.find(source);
+    if (captured == _lastClickedNodesBySource.end() || !captured->second) {
+        return;
+    }
+
+    std::shared_ptr<VRONode> node = captured->second;
+    captured->second = nullptr;
+
+    // Empty coordinates identify a cancelled release. Do not route through
+    // onButtonEvent(ClickUp), which can complete a click on the current hit.
+    for (const auto &delegate : _delegates) {
+        delegate->onClick(source, node, VROEventDelegate::ClickUp, {});
+    }
+    if (node->getEventDelegate()) {
+        node->getEventDelegate()->onClick(source, node, VROEventDelegate::ClickUp, {});
+    }
+}
+
 void VROInputControllerBase::onButtonEvent(int source, VROEventDelegate::ClickState clickState) {
     // Resolve the click against the hit of the ray that carries this source
     // (a grip shares its hand's aim ray) so two simultaneous pointers don't
