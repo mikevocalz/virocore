@@ -109,7 +109,6 @@ public:
     // Metal frame lifecycle is driven by the host's command buffer. Process queued
     // render-thread work at the frame boundary; eye hooks intentionally reset no GL state.
     void willRenderFrame(const VRORenderContext &) override {}
-    void didRenderFrame(const VROFrameTimer &timer, const VRORenderContext &) override { _scheduler->processTasks(timer); }
     void willRenderEye(const VRORenderContext &) override {}
     void didRenderEye(const VRORenderContext &) override {}
     void pause() override { _paused = true; }
