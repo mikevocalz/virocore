@@ -1,0 +1,27 @@
+name: Apple Rive runtime
+
+on:
+  pull_request:
+    paths:
+      - "apple/rive/**"
+      - "scripts/build-rive-runtime-apple.sh"
+      - "ViroRenderer/rive-runtime/**"
+      - ".github/workflows/apple-rive-runtime.yml"
+  workflow_dispatch:
+
+jobs:
+  build-device-runtimes:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Validate build script syntax
+        run: bash -n scripts/build-rive-runtime-apple.sh
+      - name: Build iOS and visionOS Rive Metal archives
+        run: bash scripts/build-rive-runtime-apple.sh
+      - name: Verify archive outputs
+        run: |
+          test -s apple/rive/out/ios-device/libviro_rive_runtime.a
+          test -s apple/rive/out/visionos-device/libviro_rive_runtime.a
