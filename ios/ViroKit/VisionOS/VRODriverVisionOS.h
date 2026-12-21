@@ -132,20 +132,8 @@ public:
     void setActiveTextureUnit(int) override {}
     void bindTexture(int, int) override {}
     void bindTexture(int, int, int) override {}
-    void setDepthWritingEnabled(bool) override {}
-    void setDepthReadingEnabled(bool) override {}
-    void setStencilTestEnabled(bool) override {}
-
-    // Cull mode — forwarded to the active encoder
-    void setCullMode(VROCullMode cullMode) override;
-
-    // Color mask — no-op (would need to be baked into pipeline state; deferred)
-    void setRenderTargetColorWritingMask(VROColorMask) override {}
-    void setMaterialColorWritingMask(VROColorMask) override {}
-
-    // Shader binding — managed via MTLRenderPipelineState; no-op for Metal
-    void bindShader(std::shared_ptr<VROShaderProgram>) override {}
-    void unbindShader() override {}
+    // Depth, stencil, culling, masks, and shader selection are inherited from
+    // VRODriverMetal and applied by Metal pipeline / encoder state.
 
     // Render target management
     bool bindRenderTarget(std::shared_ptr<VRORenderTarget> target,
