@@ -166,8 +166,7 @@ public:
     // choreographer asks for is resolved to post_additive_blend by newImagePostProcess.
     bool isBloomSupported()     override { return true; }
 
-    // Blend mode — baked per-pipeline in VROGeometrySubstrateMetal; no-op here
-    void setBlendingMode(VROBlendMode) override {}
+    // Blend mode is carried into Metal pipeline specialization by the material.
 
     // Texture substrate — bridge to VROTextureSubstrateMetal
     VROTextureSubstrate *newTextureSubstrate(VROTextureType type,
