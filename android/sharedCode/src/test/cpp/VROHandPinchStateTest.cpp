@@ -265,11 +265,14 @@ struct TestHandPose {
 };
 
 static void sampleValidationAndPosePublicationGate() {
+    CHECK(VROHandSampleIsValid(Metric::Strength, 0.0f));
     CHECK(VROHandSampleIsValid(Metric::Strength, 0.75f));
+    CHECK(VROHandSampleIsValid(Metric::Strength, 1.0f));
     CHECK(!VROHandSampleIsValid(Metric::Strength, 1.01f));
     CHECK(!VROHandSampleIsValid(Metric::Strength, -0.01f));
     CHECK(!VROHandSampleIsValid(Metric::Strength, kNaN));
     CHECK(!VROHandSampleIsValid(Metric::Strength, kInf));
+    CHECK(VROHandSampleIsValid(Metric::Distance, 0.0f));
     CHECK(VROHandSampleIsValid(Metric::Distance, 1.5f));
     CHECK(!VROHandSampleIsValid(Metric::Distance, -0.001f));
     CHECK(!VROHandSampleIsValid(Metric::Distance, kNaN));
