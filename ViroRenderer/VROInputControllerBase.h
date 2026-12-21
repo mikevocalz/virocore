@@ -145,6 +145,8 @@ public:
     void onButtonEvent(int source, VROEventDelegate::ClickState clickAction);
     // Tracking loss releases capture without synthesizing a Clicked activation.
     void cancelSource(int source);
+    // Cancel one button capture without cancelling other buttons sharing its ray.
+    void cancelButtonSource(int source);
     std::map<int, VROVector3f> _canvasHoverPositions;
     void onTouchpadEvent(int source, VROEventDelegate::TouchState touchAction, float lastKnownX, float lastKnownY);
     
