@@ -246,6 +246,19 @@ static void independentHands() {
     CHECK(right.update(true, 0.55f) == Edge::Up);
 }
 
+// Grab keeps its historical first-frame edge behavior; only pinch starts
+// disarmed because it must not click when tracking begins mid-pinch.
+static void initiallyClosedGrabPresses() {
+    VROHandPinchState grab(true);
+    CHECK(grab.isArmed());
+    CHECK(grab.update(true, 1.0f) == Edge::Down);
+    CHECK(grab.update(true, 0.0f) == Edge::Up);
+
+    VROHandPinchState pinch;
+    CHECK(!pinch.isArmed());
+    CHECK(pinch.update(true, 1.0f) == Edge::None);
+}
+
 int main() {
     directionValidity();
     firstSampleAlreadyPinched();
@@ -257,6 +270,7 @@ int main() {
     systemGestureImmediateCancel();
     metricLatchAcrossPress();
     independentHands();
+    initiallyClosedGrabPresses();
     if (g_failures != 0) {
         std::fprintf(stderr, "VROHandPinchStateTest: %d check(s) failed\n", g_failures);
         return EXIT_FAILURE;
