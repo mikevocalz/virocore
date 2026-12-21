@@ -89,7 +89,10 @@ private:
         // Released. The metric may change freely, but a new metric must show
         // a released sample before it can arm, same as the first sample ever.
         if (sampleMetric != lastMetric) {
-            armed = false;
+            // Preserve an explicit initial arm (used by grab) on its first
+            // metric. A metric switch after sampling still requires a fresh
+            // released sample; resetToDisarmed() clears lastMetric on cancel.
+            if (lastMetric != VROHandPinchMetric::None) armed = false;
             lastMetric = sampleMetric;
         }
         if (!valid) {
