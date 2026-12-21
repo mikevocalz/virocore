@@ -47,7 +47,8 @@ build_archive() {
   # and RIVE_OUT. Separate output directories prevent ios/xros argument reuse.
   (
     cd "$PREMAKE_DIR"
-    env -u RIVE_PREMAKE_ARGS SDKROOT="$HOST_SDKROOT" CC="$HOST_CC" CXX="$HOST_CXX" RIVE_OUT="out/$output" \
+    env -u RIVE_PREMAKE_ARGS -u RIVE_OS -u RIVE_VARIANT -u RIVE_ARCH -u RIVE_CONFIG \
+      SDKROOT="$HOST_SDKROOT" CC="$HOST_CC" CXX="$HOST_CXX" RIVE_OUT="out/$output" \
       "$RIVE_BUILD" "$platform" release
   )
 
