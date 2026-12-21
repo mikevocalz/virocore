@@ -66,9 +66,11 @@ behaviour). Raise it if strokes still split on real hardware. The unit test
 pins the default at 3 (`graceWindow()` in `VROHandPinchStateTest.cpp`); update
 that check with the constant.
 
-Grab (`_handGrab`, middle tip to palm) is out of scope. It keeps single-frame
-cancel; when a grab is held during a dropout the whole hand cancels at once, as
-before.
+Grab (`_handGrab`, middle tip to palm) remains a separate, single-frame
+interaction. Loss of the palm or middle-tip joints cancels only the grip-button
+capture; it does not cancel a still-valid hand aim ray or pinch. A tracking
+cancel sends an empty-coordinate release through the per-button cancellation
+path, so it cannot synthesize a successful `Clicked` activation.
 
 ### Also in this change
 
@@ -94,6 +96,22 @@ Run locally with `tools/run-host-tests.sh` (plain `c++ -std=c++14 -Wall -Wextra
 `controller-ink.yml` workflow runs the script on every pull request. This is
 the first host-test wiring in the repo; the bindings test was previously only
 runnable by hand.
+
+
+
+### Follow-up safety coverage
+
+The caller now validates both Strength and Distance measurements with
+`VROHandSampleIsValid` before publishing a pose. `VROHandAcceptPoseSample`
+is the shared publication gate: invalid readings leave both the held pose and
+the output pose unchanged. The host suite exercises this exact gate with
+non-finite and out-of-range readings.
+
+Grab-only joint loss is handled independently. The queued grip edge is removed,
+and `cancelButtonSource(gripSource)` releases only that button's captured node
+with empty coordinates; the normal ClickUp completion path is not used. This
+preserves a valid pinch ray and prevents tracking loss from activating a
+clickable target.
 
 ### Still open
 
