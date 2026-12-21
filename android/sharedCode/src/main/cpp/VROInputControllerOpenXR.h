@@ -222,7 +222,7 @@ private:
 
     // Per-hand gesture state (edge detection)
     VROHandPinchState _handPinch[2];
-    VROHandPinchState _handGrab[2];
+    VROHandPinchState _handGrab[2] = { VROHandPinchState(true), VROHandPinchState(true) };
     bool _prevPinchLeft  = false;
     bool _prevPinchRight = false;
     bool _prevGrabLeft   = false;
