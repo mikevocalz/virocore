@@ -732,6 +732,16 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
                 VROInputControllerBase::cancelSource(source);
             }
         };
+
+        auto cancelGrab = [&]() {
+            _pendingButtons.erase(std::remove_if(_pendingButtons.begin(), _pendingButtons.end(),
+                [gripSource](const std::pair<int, VROEventDelegate::ClickState> &edge) {
+                    return edge.first == gripSource;
+                }), _pendingButtons.end());
+            _handGrab[hand].update(false, 0.0f);
+            VROInputControllerBase::cancelButtonSource(gripSource);
+            prevGrab = false;
+        };
         XrHandTrackerEXT tracker = (hand == 0) ? _leftHandTracker : _rightHandTracker;
         // Suppress ALL hand input, not just its aim, while this controller owns
         // the side. Holding a controller can otherwise look like a hand pinch
@@ -902,24 +912,17 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
                         prevGrab = false;
                         break;
                     case VROHandPinchEdge::Cancel:
-                        queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickUp);
-                        prevGrab = false;
+                        cancelGrab();
                         break;
                     case VROHandPinchEdge::None:
                         break;
                 }
             } else {
-                if (_handGrab[hand].update(false, 0.0f) == VROHandPinchEdge::Cancel) {
-                    queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickUp);
-                }
-                prevGrab = false;
+                cancelGrab();
             }
         } else {
             // Cancel only the grab source; leave the independent pinch alive.
-            if (_handGrab[hand].update(false, 0.0f) == VROHandPinchEdge::Cancel) {
-                queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickUp);
-            }
-            prevGrab = false;
+            cancelGrab();
         }
     }
 }
