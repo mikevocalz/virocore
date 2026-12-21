@@ -759,6 +759,16 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
             releaseHandSource();
         };
 
+        auto cancelGrabSource = [&]() {
+            _pendingButtons.erase(std::remove_if(_pendingButtons.begin(), _pendingButtons.end(),
+                [gripSource](const std::pair<int, VROEventDelegate::ClickState> &edge) {
+                    return edge.first == gripSource;
+                }), _pendingButtons.end());
+            _handGrab[hand].cancel();
+            VROInputControllerBase::cancelButtonSource(gripSource);
+            prevGrab = false;
+        };
+
         // Soft dropout: no usable sample this frame. The pinch state decides
         // whether the press survives (grace window) or cancels. While it
         // survives, the ray holds the last valid pose so it does not jump.
@@ -950,21 +960,17 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
                         prevGrab = false;
                         break;
                     case VROHandPinchEdge::Cancel:
-                        cancelHandNow();
+                        cancelGrabSource();
                         break;
                     case VROHandPinchEdge::None:
                         break;
                 }
             } else {
-                _handGrab[hand].cancel();
-                if (prevGrab) queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickUp);
-                prevGrab = false;
+                cancelGrabSource();
             }
         } else {
             // Cancel only the grab source; leave the independent pinch alive.
-            _handGrab[hand].cancel();
-            if (prevGrab) queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickUp);
-            prevGrab = false;
+            cancelGrabSource();
         }
     }
 }
