@@ -19,6 +19,17 @@ if ! command -v xcrun >/dev/null 2>&1; then
   exit 2
 fi
 
+# Premake is a host tool even when it emits iOS/visionOS targets. Do not inherit
+# CC/CXX/SDKROOT from Homebrew, an Android NDK, or a caller's cross-build shell:
+# bootstrap with Xcode's macOS host toolchain, then let Premake select the
+# requested Apple target SDK for the generated project.
+HOST_SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+HOST_CC="$(xcrun --sdk macosx --find clang)"
+HOST_CXX="$(xcrun --sdk macosx --find clang++)"
+export SDKROOT="$HOST_SDKROOT"
+export CC="$HOST_CC"
+export CXX="$HOST_CXX"
+
 build_archive() {
   local platform="$1"
   local output="$2"
@@ -36,7 +47,7 @@ build_archive() {
   # and RIVE_OUT. Separate output directories prevent ios/xros argument reuse.
   (
     cd "$PREMAKE_DIR"
-    env -u RIVE_PREMAKE_ARGS RIVE_OUT="out/$output" \
+    env -u RIVE_PREMAKE_ARGS SDKROOT="$HOST_SDKROOT" CC="$HOST_CC" CXX="$HOST_CXX" RIVE_OUT="out/$output" \
       "$RIVE_BUILD" "$platform" release
   )
 
