@@ -876,7 +876,7 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
                 // Treat non-finite/out-of-range runtime values as a dropout
                 // before publishing this pose. The grace window must hold the
                 // last known-good ray instead of moving a drag on bad strength.
-                sampleValid    = std::isfinite(sample) && sample >= 0.0f && sample <= 1.0f;
+                sampleValid    = VROHandSampleIsValid(metric, sample);
             }
         } else {
             // Ray: index proximal → tip direction, wrist for position and
@@ -903,24 +903,31 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
                     sample      = std::sqrt(dx*dx + dy*dy + dz*dz);
                     // Validate the measurement before publishing this pose;
                     // overflow/non-finite joint deltas must use dropout handling.
-                    sampleValid = std::isfinite(sample) && sample >= 0.0f;
+                    sampleValid = VROHandSampleIsValid(metric, sample);
                 }
             }
         }
 
-        if (!sampleValid) {
+        struct HandAimSample {
+            VROVector3f pos;
+            VROQuaternion rot;
+            VROVector3f forward;
+        };
+        HandAimSample candidate{handAimPos, handAimRot, handAimForward};
+        HandAimSample lastHeld{held.pos, held.rot, held.forward};
+        if (!VROHandAcceptPoseSample(sampleValid, candidate, held.valid, lastHeld)) {
+            // Invalid samples never replace the cached pose or reach onMove.
             dropoutHand();
             continue;
         }
 
-        held.valid    = true;
-        held.pos      = handAimPos;
-        held.rot      = handAimRot;
-        held.forward  = handAimForward;
+        held.pos      = lastHeld.pos;
+        held.rot      = lastHeld.rot;
+        held.forward  = lastHeld.forward;
         aimValidOut   = true;
-        aimPosOut     = handAimPos;
-        aimRotOut     = handAimRot;
-        aimForwardOut = handAimForward;
+        aimPosOut     = lastHeld.pos;
+        aimRotOut     = lastHeld.rot;
+        aimForwardOut = lastHeld.forward;
 
         const VROHandPinchEdge pinchEdge = (metric == VROHandPinchMetric::Strength)
             ? _handPinch[hand].update(true, sample)
