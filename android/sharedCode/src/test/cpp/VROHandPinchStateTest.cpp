@@ -259,6 +259,41 @@ static void initiallyClosedGrabPresses() {
     CHECK(pinch.update(true, 1.0f) == Edge::None);
 }
 
+struct TestHandPose {
+    int position;
+    int orientation;
+};
+
+static void sampleValidationAndPosePublicationGate() {
+    CHECK(VROHandSampleIsValid(Metric::Strength, 0.75f));
+    CHECK(!VROHandSampleIsValid(Metric::Strength, 1.01f));
+    CHECK(!VROHandSampleIsValid(Metric::Strength, -0.01f));
+    CHECK(!VROHandSampleIsValid(Metric::Strength, kNaN));
+    CHECK(!VROHandSampleIsValid(Metric::Strength, kInf));
+    CHECK(VROHandSampleIsValid(Metric::Distance, 1.5f));
+    CHECK(!VROHandSampleIsValid(Metric::Distance, -0.001f));
+    CHECK(!VROHandSampleIsValid(Metric::Distance, kNaN));
+    CHECK(!VROHandSampleIsValid(Metric::Distance, kInf));
+
+    bool heldValid = false;
+    TestHandPose held{10, 20};
+    TestHandPose candidate{30, 40};
+    CHECK(!VROHandAcceptPoseSample(false, candidate, heldValid, held));
+    CHECK(!heldValid);
+    CHECK(held.position == 10 && held.orientation == 20);
+
+    CHECK(VROHandAcceptPoseSample(true, candidate, heldValid, held));
+    CHECK(heldValid);
+    CHECK(held.position == 30 && held.orientation == 40);
+
+    // A later invalid strength/distance sample cannot overwrite the last pose
+    // that the renderer is allowed to publish during the pinch grace window.
+    candidate = TestHandPose{90, 100};
+    CHECK(!VROHandAcceptPoseSample(false, candidate, heldValid, held));
+    CHECK(heldValid);
+    CHECK(held.position == 30 && held.orientation == 40);
+}
+
 int main() {
     directionValidity();
     firstSampleAlreadyPinched();
@@ -271,6 +306,7 @@ int main() {
     metricLatchAcrossPress();
     independentHands();
     initiallyClosedGrabPresses();
+    sampleValidationAndPosePublicationGate();
     if (g_failures != 0) {
         std::fprintf(stderr, "VROHandPinchStateTest: %d check(s) failed\n", g_failures);
         return EXIT_FAILURE;
