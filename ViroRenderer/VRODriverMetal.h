@@ -106,37 +106,34 @@ public:
         }
     }
 
-    void willRenderFrame(const VRORenderContext &context) override {}
-    void didRenderFrame(const VROFrameTimer &timer, const VRORenderContext &context) override {}
-    void willRenderEye(const VRORenderContext &context) override {}
-    void didRenderEye(const VRORenderContext &context) override {}
-    void pause() override {}
-    void resume() override {}
-    void readGPUType() override {}
-    VROGPUType getGPUType() override { return VROGPUType::Normal; }
-    void readDisplayFramebuffer() override {}
-    void setActiveTextureUnit(int unit) override {}
-    void bindTexture(int target, int texture) override {}
-    void bindTexture(int unit, int target, int texture) override {}
-    // Per-material depth write is handled in VROGeometrySubstrateMetal::createDepthStencilState
-    // via material->getWritesToDepthBuffer(). The global override below is needed for
-    // depth-only passes (shadow maps) and stencil-only passes (portals) — implement in Phase D.
-    void setDepthWritingEnabled(bool enabled) override {}
-    void setDepthReadingEnabled(bool enabled) override {}
-    void setStencilTestEnabled(bool enabled) override {}
-    void setCullMode(VROCullMode cullMode) override {}
-    // Color write mask is baked into MTLRenderPipelineState. Full support requires
-    // passing the mask through createRenderPipelineState — implement in Phase D (portals/shadows).
-    void setRenderTargetColorWritingMask(VROColorMask mask) override {}
-    void setMaterialColorWritingMask(VROColorMask mask) override {}
-    void bindShader(std::shared_ptr<VROShaderProgram> program) override {}
-    void unbindShader() override {}
-    bool bindRenderTarget(std::shared_ptr<VRORenderTarget> target, VRORenderTargetUnbindOp unbindOp) override { return false; }
-    void unbindRenderTarget() override {}
-    VROColorRenderingMode getColorRenderingMode() override { return VROColorRenderingMode::NonLinear; }
-    void setHasSoftwareGammaPass(bool softwareGamma) override {}
-    bool hasSoftwareGammaPass() const override { return false; }
-    bool isBloomSupported() override { return false; }
+    // Frame and eye hooks are implemented by the platform render host.
+    void willRenderFrame(const VRORenderContext &context) override;
+    void didRenderFrame(const VROFrameTimer &timer, const VRORenderContext &context) override;
+    void willRenderEye(const VRORenderContext &context) override;
+    void didRenderEye(const VRORenderContext &context) override;
+    void pause() override;
+    void resume() override;
+    void readGPUType() override;
+    VROGPUType getGPUType() override { return _gpuType; }
+    void readDisplayFramebuffer() override;
+    void setActiveTextureUnit(int unit) override;
+    void bindTexture(int target, int texture) override;
+    void bindTexture(int unit, int target, int texture) override;
+    // Metal pipeline state is immutable: cache requested state here for pipeline creation.
+    void setDepthWritingEnabled(bool enabled) override { _depthWriteEnabled = enabled; }
+    void setDepthReadingEnabled(bool enabled) override { _depthReadEnabled = enabled; }
+    void setStencilTestEnabled(bool enabled) override { _stencilTestEnabled = enabled; }
+    void setCullMode(VROCullMode cullMode) override;
+    void setRenderTargetColorWritingMask(VROColorMask mask) override { _renderTargetColorMask = mask; }
+    void setMaterialColorWritingMask(VROColorMask mask) override { _materialColorMask = mask; }
+    void bindShader(std::shared_ptr<VROShaderProgram> program) override { _boundShader = program; }
+    void unbindShader() override { _boundShader.reset(); }
+    bool bindRenderTarget(std::shared_ptr<VRORenderTarget> target, VRORenderTargetUnbindOp unbindOp) override;
+    void unbindRenderTarget() override;
+    VROColorRenderingMode getColorRenderingMode() override { return _colorRenderingMode; }
+    void setHasSoftwareGammaPass(bool softwareGamma) override { _softwareGammaPass = softwareGamma; }
+    bool hasSoftwareGammaPass() const override { return _softwareGammaPass; }
+    bool isBloomSupported() override { return _bloomSupported; }
     std::shared_ptr<VRORenderTarget> newRenderTarget(VRORenderTargetType type, int numAttachments, int numImages,
                                                      bool enableMipmaps, bool needsDepthStencil) override {
         return nullptr;
@@ -291,6 +288,16 @@ private:
     id <MTLRenderCommandEncoder> _activeEncoder;
 
     std::shared_ptr<VRORenderTarget> _renderTarget;
+    VROGPUType _gpuType = VROGPUType::Normal;
+    VROColorRenderingMode _colorRenderingMode = VROColorRenderingMode::NonLinear;
+    bool _depthWriteEnabled = true;
+    bool _depthReadEnabled = true;
+    bool _stencilTestEnabled = false;
+    bool _softwareGammaPass = false;
+    bool _bloomSupported = false;
+    VROColorMask _renderTargetColorMask = VROColorMaskAll;
+    VROColorMask _materialColorMask = VROColorMaskAll;
+    std::shared_ptr<VROShaderProgram> _boundShader;
 
 };
 
