@@ -829,13 +829,12 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
                    std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
         };
 
-        // Invalid grab joints suppress the side before any pinch edge is queued.
+        // Grab needs only the palm and middle tip. Their tracking can drop
+        // independently of the aim/pinch joints, so a grab-only dropout must
+        // not cancel a valid hand ray or pinch.
         const auto &palmJoint = jointLocs[XR_HAND_JOINT_PALM_EXT];
         const auto &middleJoint = jointLocs[XR_HAND_JOINT_MIDDLE_TIP_EXT];
-        if (!validPosition(palmJoint) || !validPosition(middleJoint)) {
-            dropoutHand();
-            continue;
-        }
+        const bool grabJointsValid = validPosition(palmJoint) && validPosition(middleJoint);
 
         // ── Metric selection ──────────────────────────────────────────────────
         // Released: prefer FB aim strength when the aim is valid, else joint
@@ -934,28 +933,38 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
         }
 
         // ── Grab detection (middle tip to palm distance) ──────────────────────
-        // Both joints were validated above.
-        {
+        if (grabJointsValid) {
             const float dx = middleJoint.pose.position.x - palmJoint.pose.position.x;
             const float dy = middleJoint.pose.position.y - palmJoint.pose.position.y;
             const float dz = middleJoint.pose.position.z - palmJoint.pose.position.z;
-            const bool grabbed = (sqrtf(dx*dx + dy*dy + dz*dz) < 0.06f);
-
-            switch (_handGrab[hand].update(true, grabbed ? 1.0f : 0.0f)) {
-                case VROHandPinchEdge::Down:
-                    queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickDown);
-                    prevGrab = true;
-                    break;
-                case VROHandPinchEdge::Up:
-                    queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickUp);
-                    prevGrab = false;
-                    break;
-                case VROHandPinchEdge::Cancel:
-                    cancelHandNow();
-                    break;
-                case VROHandPinchEdge::None:
-                    break;
+            const float distance = std::sqrt(dx*dx + dy*dy + dz*dz);
+            if (std::isfinite(distance)) {
+                const bool grabbed = distance < 0.06f;
+                switch (_handGrab[hand].update(true, grabbed ? 1.0f : 0.0f)) {
+                    case VROHandPinchEdge::Down:
+                        queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickDown);
+                        prevGrab = true;
+                        break;
+                    case VROHandPinchEdge::Up:
+                        queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickUp);
+                        prevGrab = false;
+                        break;
+                    case VROHandPinchEdge::Cancel:
+                        cancelHandNow();
+                        break;
+                    case VROHandPinchEdge::None:
+                        break;
+                }
+            } else {
+                _handGrab[hand].cancel();
+                if (prevGrab) queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickUp);
+                prevGrab = false;
             }
+        } else {
+            // Cancel only the grab source; leave the independent pinch alive.
+            _handGrab[hand].cancel();
+            if (prevGrab) queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickUp);
+            prevGrab = false;
         }
     }
 }
