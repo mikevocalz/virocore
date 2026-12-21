@@ -146,7 +146,6 @@ public:
         return true;
     }
     void unbindRenderTarget() override {
-        if (_renderTarget) _renderTarget->unbind();
         _renderTarget.reset();
         _activeEncoder = nil;
     }
