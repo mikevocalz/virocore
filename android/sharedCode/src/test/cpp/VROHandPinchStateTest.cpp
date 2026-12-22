@@ -324,6 +324,25 @@ static void sampleValidationAndPosePublicationGate() {
     CHECK(held.position == 30 && held.orientation == 40);
 }
 
+// A held grab rides out a dropout like a pinch does, independently of the
+// pinch: the grab cancels on its own after the grace window while a pinch
+// that recovered keeps its press.
+static void grabGraceIndependentOfPinch() {
+    VROHandPinchState grab(true);
+    VROHandPinchState pinch;
+    CHECK(grab.update(true, 1.0f) == Edge::Down);
+    CHECK(pinch.update(true, 0.0f) == Edge::None);
+    CHECK(pinch.update(true, 0.9f) == Edge::Down);
+    for (int i = 1; i < kGrace; ++i) {
+        CHECK(grab.invalidSample() == Edge::None);
+        CHECK(grab.isPressed());
+    }
+    CHECK(pinch.update(true, 0.9f) == Edge::None);  // pinch recovered
+    CHECK(grab.invalidSample() == Edge::Cancel);
+    CHECK(!grab.isPressed());
+    CHECK(pinch.isPressed());
+}
+
 int main() {
     directionValidity();
     firstSampleAlreadyPinched();
@@ -338,6 +357,7 @@ int main() {
     initiallyClosedGrabPresses();
     initialArmSurvivesUntrackedFrames();
     sampleValidationAndPosePublicationGate();
+    grabGraceIndependentOfPinch();
     if (g_failures != 0) {
         std::fprintf(stderr, "VROHandPinchStateTest: %d check(s) failed\n", g_failures);
         return EXIT_FAILURE;

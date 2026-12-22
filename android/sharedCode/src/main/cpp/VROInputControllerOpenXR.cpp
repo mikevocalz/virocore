@@ -773,21 +773,27 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
             prevGrab = false;
         };
 
-        // Soft dropout: no usable sample this frame. The pinch state decides
-        // whether the press survives (grace window) or cancels. While it
-        // survives, the ray holds the last valid pose so it does not jump.
-        // Grab has no grace window (out of scope here); a held grab keeps the
-        // pre-existing behaviour and cancels the whole hand at once.
+        // Soft dropout: no usable sample this frame. Pinch and grab each run
+        // their own grace window; a gesture that runs out cancels only its own
+        // button. While either press survives, the ray holds the last valid
+        // pose so it does not jump. invalidSample(), not cancel(): frames
+        // before the hand is first tracked land here and must not spend the
+        // grab's initial arm.
         auto dropoutHand = [&]() {
-            if (_handGrab[hand].isPressed()) {
-                cancelHandNow();
-                return;
+            const VROHandPinchEdge grabEdge  = _handGrab[hand].invalidSample();
+            const VROHandPinchEdge pinchEdge = _handPinch[hand].invalidSample();
+            if (grabEdge == VROHandPinchEdge::Cancel) {
+                cancelGrabSource();
             }
-            // Not cancel(): frames before the hand is first tracked land here,
-            // and must not spend the grab's initial arm.
-            _handGrab[hand].invalidSample();
-            const VROHandPinchEdge edge = _handPinch[hand].invalidSample();
-            if (edge == VROHandPinchEdge::None && _handPinch[hand].isPressed() && held.valid) {
+            if ((_handPinch[hand].isPressed() || _handGrab[hand].isPressed()) && held.valid) {
+                if (pinchEdge == VROHandPinchEdge::Cancel) {
+                    _pendingButtons.erase(std::remove_if(_pendingButtons.begin(), _pendingButtons.end(),
+                        [source](const std::pair<int, VROEventDelegate::ClickState> &e) {
+                            return e.first == source;
+                        }), _pendingButtons.end());
+                    VROInputControllerBase::cancelButtonSource(source);
+                    prevPinch = false;
+                }
                 aimValidOut   = true;
                 aimPosOut     = held.pos;
                 aimRotOut     = held.rot;
@@ -882,7 +888,16 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
                 // Treat non-finite/out-of-range runtime values as a dropout
                 // before publishing this pose. The grace window must hold the
                 // last known-good ray instead of moving a drag on bad strength.
-                sampleValid    = VROHandSampleIsValid(metric, sample);
+                const auto &ap = aimState.aimPose.position;
+                const auto &aq = aimState.aimPose.orientation;
+                const float qNorm = aq.x*aq.x + aq.y*aq.y + aq.z*aq.z + aq.w*aq.w;
+                const bool poseFinite = std::isfinite(ap.x) && std::isfinite(ap.y) &&
+                                        std::isfinite(ap.z) && std::isfinite(qNorm) &&
+                                        qNorm > 1e-6f &&
+                                        VROHandDirectionIsValid(handAimForward.x,
+                                                                handAimForward.y,
+                                                                handAimForward.z);
+                sampleValid    = poseFinite && VROHandSampleIsValid(metric, sample);
             }
         } else {
             // Ray: index proximal → tip direction, wrist for position and

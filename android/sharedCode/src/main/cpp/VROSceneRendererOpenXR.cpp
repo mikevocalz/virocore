@@ -523,6 +523,7 @@ bool VROSceneRendererOpenXR::initOpenXR() {
     // makes xrCreateHandTrackerEXT return XR_ERROR_FEATURE_UNSUPPORTED). Ask the
     // system first so initHandTracking skips tracker creation instead of
     // failing it.
+    _handTrackingSupported = false;
     if (_handTrackingAvailable) {
         XrSystemHandTrackingPropertiesEXT handProps = {
             XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT
@@ -535,6 +536,9 @@ bool VROSceneRendererOpenXR::initOpenXR() {
         ALOGV("Hand tracking: extension=%d supported=%d",
               (int)_handTrackingAvailable, (int)_handTrackingSupported);
     }
+    // The runtime info was filled before this probe; report hands only when
+    // the system can actually track them.
+    _runtimeInfo.handTrackingAvailable = _handTrackingAvailable && _handTrackingSupported;
 
     return true;
 }
