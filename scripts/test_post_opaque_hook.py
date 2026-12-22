@@ -19,7 +19,7 @@ class PostOpaqueContract(unittest.TestCase):
     def test_attach_detach_public_surface(self):
         header = (ROOT / 'ViroRenderer/VROChoreographer.h').read_text()
         self.assertIn('void setCustomPostOpaquePass(std::shared_ptr<VRORenderPass> pass)', header)
-        self.assertIn('_customPostOpaquePass = pass;', header)
+        self.assertIn('_customPostOpaquePass = std::move(pass);', header)
         self.assertIn('std::shared_ptr<VRORenderPass> getCustomPostOpaquePass() const', header)
 
 if __name__ == '__main__':
