@@ -137,5 +137,7 @@ __pycache__/
 !/ViroRenderer/rive-runtime/decoders/build/
 /android/rive/out/
 /android/rive/dependencies/
+/apple/rive/out/
+/apple/rive/dependencies/
 /ViroRenderer/rive-runtime/build/dependencies/premake-core/
 /ViroRenderer/rive-runtime/build/dependencies/premake-ninja/

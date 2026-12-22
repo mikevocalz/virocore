@@ -30,6 +30,12 @@ export SDKROOT="$HOST_SDKROOT"
 export CC="$HOST_CC"
 export CXX="$HOST_CXX"
 
+# Same modules as the Android build (scripts/build-rive-runtime.sh, docs/RIVE_RUNTIME.md).
+# Without this build_rive.sh uses its own defaults, which compile the renderer against the
+# rive_decoders library: apple/rive/premake5.lua does not build it, so the combined archive
+# would carry an undefined rive::Bitmap::decode.
+VIRO_RIVE_PREMAKE_ARGS="--with_rive_text --with_rive_layout --no-rive-decoders"
+
 build_archive() {
   local platform="$1"
   local output="$2"
@@ -47,7 +53,9 @@ build_archive() {
   # and RIVE_OUT. Separate output directories prevent ios/xros argument reuse.
   (
     cd "$PREMAKE_DIR"
-    env -u RIVE_PREMAKE_ARGS -u RIVE_OS -u RIVE_VARIANT -u RIVE_ARCH -u RIVE_CONFIG \
+    env -u RIVE_OS -u RIVE_VARIANT -u RIVE_ARCH -u RIVE_CONFIG \
+      -u RIVE_BUILD_SYSTEM -u RIVE_CLEAN \
+      RIVE_PREMAKE_ARGS="$VIRO_RIVE_PREMAKE_ARGS" \
       SDKROOT="$HOST_SDKROOT" CC="$HOST_CC" CXX="$HOST_CXX" RIVE_OUT="out/$output" \
       "$RIVE_BUILD" "$platform" release
   )
