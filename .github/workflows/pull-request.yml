@@ -6,6 +6,12 @@ on:
       - main
   pull_request:
 
+# A new push to a pull request supersedes its older run. Without this every push
+# leaves an iosBuild waiting for a scarce macOS runner ahead of the newest one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   androidBuild:
     runs-on: ubuntu-latest
