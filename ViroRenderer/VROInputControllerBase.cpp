@@ -120,6 +120,15 @@ void VROInputControllerBase::cancelSource(int source) {
 }
 
 void VROInputControllerBase::cancelButtonSource(int source) {
+    // No ClickUp will follow to end this button's drag, so end it here or the
+    // node keeps following the ray with nothing pressed. Checked before the
+    // capture below: a node that handles drags but not clicks has no capture.
+    if (_lastDraggedNode && _lastDraggedNode->_button == source) {
+        _lastDraggedNode->_draggedNode->setIsBeingDragged(false);
+        if (_lastDraggedNode->_transformNode) _lastDraggedNode->_transformNode->setIsBeingDragged(false);
+        _lastDraggedNode = nullptr;
+    }
+
     auto captured = _lastClickedNodesBySource.find(source);
     if (captured == _lastClickedNodesBySource.end() || !captured->second) {
         return;
@@ -281,6 +290,7 @@ void VROInputControllerBase::onButtonEvent(int source, VROEventDelegate::ClickSt
         draggedObject->_originalHitLocation = rerouted ? draggableNode->getWorldPosition()
                                                        : hit->getLocation();
         draggedObject->_source = sourceAware ? ray : kUnownedSource;
+        draggedObject->_button = source;
         draggedObject->_position = _lastKnownPosition;
         draggedObject->_forward = _lastKnownForward;
         _lastDraggedNode = draggedObject;
