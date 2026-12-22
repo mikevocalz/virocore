@@ -106,9 +106,11 @@ public:
         }
     }
 
-    // Metal frame lifecycle is driven by the host's command buffer. Process queued
-    // render-thread work at the frame boundary; eye hooks intentionally reset no GL state.
+    // Metal frame lifecycle is driven by the host's command buffer, so these hooks have
+    // no driver state to reset. VRORenderer::endFrame processes the frame scheduler just
+    // before didRenderFrame; processing it again here would count each starved frame twice.
     void willRenderFrame(const VRORenderContext &) override {}
+    void didRenderFrame(const VROFrameTimer &, const VRORenderContext &) override {}
     void willRenderEye(const VRORenderContext &) override {}
     void didRenderEye(const VRORenderContext &) override {}
     void pause() override { _paused = true; }
@@ -120,7 +122,9 @@ public:
     void setActiveTextureUnit(int) override {}
     void bindTexture(int, int) override {}
     void bindTexture(int, int, int) override {}
-    // Metal pipeline state is immutable: cache requested state here for pipeline creation.
+    // Recorded only. Nothing reads these yet, so the depth, stencil and colour mask calls do
+    // not change what is drawn: VROGeometrySubstrateMetal builds its depth-stencil and
+    // pipeline state from the material. Shadow and portal passes need them consumed there.
     void setDepthWritingEnabled(bool enabled) override { _depthWriteEnabled = enabled; }
     void setDepthReadingEnabled(bool enabled) override { _depthReadEnabled = enabled; }
     void setStencilTestEnabled(bool enabled) override { _stencilTestEnabled = enabled; }

@@ -115,8 +115,8 @@ public:
 
     // Frame lifecycle, GPU identity, and GL compatibility entry points inherit
     // the Metal driver's implementations. The CompositorServices host owns the frame.
-    // Depth, stencil, culling, masks, and shader selection are inherited from
-    // VRODriverMetal and applied by Metal pipeline / encoder state.
+    // Culling is applied to the active encoder there. Depth, stencil, colour mask and
+    // shader calls are only recorded and do not affect drawing yet.
 
     // Render target management
     bool bindRenderTarget(std::shared_ptr<VRORenderTarget> target,
@@ -141,12 +141,14 @@ public:
     VROColorRenderingMode getColorRenderingMode() override {
         return VROColorRenderingMode::Linear;
     }
-     // Bloom: the lighting shaders write the bloom buffer to a third colour attachment,
+
+    // Bloom: the lighting shaders write the bloom buffer to a third colour attachment,
     // VROGaussianBlurRenderPass has a Metal implementation, and the additive blend the
     // choreographer asks for is resolved to post_additive_blend by newImagePostProcess.
     bool isBloomSupported()     override { return true; }
 
-    // Blend mode is carried into Metal pipeline specialization by the material.
+    // Blend mode is baked per-pipeline in VROGeometrySubstrateMetal from the material;
+    // the inherited setBlendingMode is a no-op.
 
     // Texture substrate — bridge to VROTextureSubstrateMetal
     VROTextureSubstrate *newTextureSubstrate(VROTextureType type,
