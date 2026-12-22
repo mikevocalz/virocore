@@ -175,6 +175,11 @@ public:
                                               int width, int height, std::vector<uint32_t> mipSizes,
                                               VROWrapMode wrapS, VROWrapMode wrapT,
                                               VROFilterMode minFilter, VROFilterMode magFilter, VROFilterMode mipFilter) override {
+        // The data constructor uploads one 2D image and aborts on any other type. Return
+        // no substrate instead of reading an empty vector or aborting on a cube map.
+        if (data.empty() || type != VROTextureType::Texture2D) {
+            return nullptr;
+        }
         std::shared_ptr<VRODriver> self(static_cast<VRODriver *>(this), [](VRODriver *) {});
         VROTextureSubstrateMetal *substrate =
             new VROTextureSubstrateMetal(type, format, data.front(), width, height, self);
