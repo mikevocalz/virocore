@@ -9,6 +9,7 @@
 #include "VROOpenXRSimpleControllerBindings.h"
 #include <android/log.h>
 #include <cmath>
+#include <algorithm>
 #include "VROLog.h"
 #include "VROInputPresenterOpenXR.h"
 #include "VROVector3f.h"
@@ -551,7 +552,7 @@ void VROInputControllerOpenXR::onProcess(XrSession session, XrSpace baseSpace,
         }
     }
 
-    // ── Hand tracking — gestures + fill missing-side aim from joints ────────
+    // ── Hand tracking — independent hand-source rays and gestures ──────────
     bool          rightHandValid = false;
     VROVector3f   rightHandPos;
     VROQuaternion rightHandRot;
@@ -564,27 +565,6 @@ void VROInputControllerOpenXR::onProcess(XrSession session, XrSpace baseSpace,
                  /*skipRight=*/rightValid, /*skipLeft=*/leftValid,
                  rightHandValid, rightHandPos, rightHandRot, rightHandForward,
                  leftHandValid,  leftHandPos,  leftHandRot,  leftHandForward);
-
-    // Hysteresis on hand-tracking poses too — they flicker more than
-    // controllers (joint visibility depends on hand orientation).
-    rightHandValid = stickyPose(_rightHandAim, rightHandValid,
-                                rightHandPos, rightHandRot, rightHandForward);
-    leftHandValid  = stickyPose(_leftHandAim,  leftHandValid,
-                                leftHandPos,  leftHandRot,  leftHandForward);
-
-    // Fill in any side that controller didn't provide, from hand tracking.
-    if (!rightValid && rightHandValid) {
-        rightPos     = rightHandPos;
-        rightRot     = rightHandRot;
-        rightForward = rightHandForward;
-        rightValid   = true;
-    }
-    if (!leftValid && leftHandValid) {
-        leftPos     = leftHandPos;
-        leftRot     = leftHandRot;
-        leftForward = leftHandForward;
-        leftValid   = true;
-    }
 
     // ── Per-source dispatch — both hands handled independently ──────────────
     // Each side calls the source-aware updateHitNode so its hit/hover/click
@@ -606,6 +586,8 @@ void VROInputControllerOpenXR::onProcess(XrSession session, XrSpace baseSpace,
     };
     dispatchSide(rightValid, ViroOculus::Controller,     rightPos, rightRot, rightForward);
     dispatchSide(leftValid,  ViroOculus::LeftController, leftPos,  leftRot,  leftForward);
+    dispatchSide(rightHandValid, ViroOculus::RightHand, rightHandPos, rightHandRot, rightHandForward);
+    dispatchSide(leftHandValid, ViroOculus::LeftHand, leftHandPos, leftHandRot, leftHandForward);
 
     // Controller meshes follow the grip pose (independent of the aim/beam path
     // above). Hidden automatically when the grip pose action is inactive — i.e.
@@ -637,7 +619,9 @@ void VROInputControllerOpenXR::onProcess(XrSession session, XrSpace baseSpace,
     for (const auto &edge : _pendingButtons) {
         const int ray = rayForSource(edge.first);
         if ((ray == ViroOculus::Controller && !rightValid) ||
-            (ray == ViroOculus::LeftController && !leftValid)) continue;
+            (ray == ViroOculus::LeftController && !leftValid) ||
+            (ray == ViroOculus::RightHand && !rightHandValid) ||
+            (ray == ViroOculus::LeftHand && !leftHandValid)) continue;
         VROInputControllerBase::onButtonEvent(edge.first, edge.second);
     }
     _pendingButtons.clear();
@@ -694,8 +678,12 @@ bool VROInputControllerOpenXR::initHandTracking(XrInstance instance, XrSession s
     r = _pfnCreateHandTracker(session, &info, &_rightHandTracker);
     if (XR_FAILED(r)) {
         ALOGE("xrCreateHandTrackerEXT (right) failed: %d", r);
-        _pfnDestroyHandTracker(_leftHandTracker);
-        _leftHandTracker = XR_NULL_HANDLE;
+        // A failed create leaves the out-handle unspecified; never destroy it.
+        // Tear the left tracker down through the one owner so both handles end
+        // null and processHands sees a consistent "no trackers" state.
+        _rightHandTracker = XR_NULL_HANDLE;
+        destroyHandTrackers();
+        _aimExtEnabled = false;
         return false;
     }
 
@@ -728,27 +716,100 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
                                               VROVector3f &leftAimPosOut,
                                               VROQuaternion &leftAimRotOut,
                                               VROVector3f &leftAimForwardOut) {
+    (void)camera;
     rightAimValidOut = false;
     leftAimValidOut  = false;
+    // One read per frame; the JNI thread may flip this at any time.
+    const bool handTrackingEnabled = _handTrackingEnabled.load(std::memory_order_relaxed);
+
     for (int hand = 0; hand < 2; ++hand) {
-        const int source = (hand == 0) ? ViroOculus::LeftController : ViroOculus::Controller;
-        const int gripSource = (hand == 0) ? ViroOculus::LeftGrip : ViroOculus::RightGrip;
+        const int source = (hand == 0) ? ViroOculus::LeftHand : ViroOculus::RightHand;
+        const int gripSource = (hand == 0) ? ViroOculus::LeftHandGrip : ViroOculus::RightHandGrip;
         bool &prevPinch = (hand == 0) ? _prevPinchLeft : _prevPinchRight;
         bool &prevGrab = (hand == 0) ? _prevGrabLeft : _prevGrabRight;
-        auto cancelHand = [&]() {
+        HeldHandAim &held = _heldHandAim[hand];
+        bool          &aimValidOut   = (hand == 0) ? leftAimValidOut   : rightAimValidOut;
+        VROVector3f   &aimPosOut     = (hand == 0) ? leftAimPosOut     : rightAimPosOut;
+        VROQuaternion &aimRotOut     = (hand == 0) ? leftAimRotOut     : rightAimRotOut;
+        VROVector3f   &aimForwardOut = (hand == 0) ? leftAimForwardOut : rightAimForwardOut;
+
+        // Drop this hand's queued edges and release its ray source. Called
+        // after the pinch/grab state machines have already emitted their edge
+        // for this frame, so it never decides whether a Cancel happens; it
+        // only forwards one.
+        auto releaseHandSource = [&]() {
+            _pendingButtons.erase(std::remove_if(_pendingButtons.begin(), _pendingButtons.end(),
+                [source, gripSource](const std::pair<int, VROEventDelegate::ClickState> &edge) {
+                    return edge.first == source || edge.first == gripSource;
+                }), _pendingButtons.end());
             const auto pinch = updateInputButton(false, false, prevPinch);
             const auto grab = updateInputButton(false, false, prevGrab);
             if (pinch == VROInputButtonEdge::Cancel || grab == VROInputButtonEdge::Cancel) {
                 VROInputControllerBase::cancelSource(source);
             }
+            held.valid = false;
+            aimValidOut = false;
         };
+
+        // Hard cancel, no grace: controller owns the side, tracking disabled,
+        // tracker gone, system gesture or menu press. Disarms both gestures.
+        auto cancelHandNow = [&]() {
+            _handPinch[hand].cancel();
+            _handGrab[hand].cancel();
+            releaseHandSource();
+        };
+
+        auto cancelGrabSource = [&]() {
+            _pendingButtons.erase(std::remove_if(_pendingButtons.begin(), _pendingButtons.end(),
+                [gripSource](const std::pair<int, VROEventDelegate::ClickState> &edge) {
+                    return edge.first == gripSource;
+                }), _pendingButtons.end());
+            if (_handGrab[hand].isPressed()) {
+                _handGrab[hand].cancel();
+            } else {
+                _handGrab[hand].invalidSample();
+            }
+            VROInputControllerBase::cancelButtonSource(gripSource);
+            prevGrab = false;
+        };
+
+        // Soft dropout: no usable sample this frame. Pinch and grab each run
+        // their own grace window; a gesture that runs out cancels only its own
+        // button. While either press survives, the ray holds the last valid
+        // pose so it does not jump. invalidSample(), not cancel(): frames
+        // before the hand is first tracked land here and must not spend the
+        // grab's initial arm.
+        auto dropoutHand = [&]() {
+            const VROHandPinchEdge grabEdge  = _handGrab[hand].invalidSample();
+            const VROHandPinchEdge pinchEdge = _handPinch[hand].invalidSample();
+            if (grabEdge == VROHandPinchEdge::Cancel) {
+                cancelGrabSource();
+            }
+            if ((_handPinch[hand].isPressed() || _handGrab[hand].isPressed()) && held.valid) {
+                if (pinchEdge == VROHandPinchEdge::Cancel) {
+                    _pendingButtons.erase(std::remove_if(_pendingButtons.begin(), _pendingButtons.end(),
+                        [source](const std::pair<int, VROEventDelegate::ClickState> &e) {
+                            return e.first == source;
+                        }), _pendingButtons.end());
+                    VROInputControllerBase::cancelButtonSource(source);
+                    prevPinch = false;
+                }
+                aimValidOut   = true;
+                aimPosOut     = held.pos;
+                aimRotOut     = held.rot;
+                aimForwardOut = held.forward;
+                return;
+            }
+            releaseHandSource();
+        };
+
         XrHandTrackerEXT tracker = (hand == 0) ? _leftHandTracker : _rightHandTracker;
         // Suppress ALL hand input, not just its aim, while this controller owns
         // the side. Holding a controller can otherwise look like a hand pinch
         // and emit a second ClickDown on the same source after trigger release.
         if ((hand == 0 ? skipLeft : skipRight) || !_pfnLocateHandJoints ||
-            !_handTrackingEnabled || tracker == XR_NULL_HANDLE) {
-            cancelHand();
+            !handTrackingEnabled || tracker == XR_NULL_HANDLE) {
+            cancelHandNow();
             continue;
         }
 
@@ -772,107 +833,172 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
 
         XrResult r = _pfnLocateHandJoints(tracker, &locateInfo, &locations);
         if (!XR_SUCCEEDED(r) || !locations.isActive) {
-            cancelHand();
+            dropoutHand();
             continue;
         }
 
-        // ── Aim pose extraction (FB aim ext preferred, joint-derived fallback)
+        // The runtime owns the hand during a system gesture or menu press.
+        // Cancel immediately; a stroke must not continue into the system UI.
+        if (_aimExtEnabled && (aimState.status &
+            (XR_HAND_TRACKING_AIM_SYSTEM_GESTURE_BIT_FB | XR_HAND_TRACKING_AIM_MENU_PRESSED_BIT_FB))) {
+            cancelHandNow();
+            continue;
+        }
+
+        auto validPosition = [](const XrHandJointLocationEXT &joint) {
+            const auto &p = joint.pose.position;
+            return (joint.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
+                   std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+        };
+
+        // Grab needs only the palm and middle tip. Their tracking can drop
+        // independently of the aim/pinch joints, so a grab-only dropout must
+        // not cancel a valid hand ray or pinch.
+        const auto &palmJoint = jointLocs[XR_HAND_JOINT_PALM_EXT];
+        const auto &middleJoint = jointLocs[XR_HAND_JOINT_MIDDLE_TIP_EXT];
+        const bool grabJointsValid = validPosition(palmJoint) && validPosition(middleJoint);
+
+        // ── Metric selection ──────────────────────────────────────────────────
+        // Released: prefer FB aim strength when the aim is valid, else joint
+        // distance. Pressed: keep whatever opened the press. The ray origin
+        // follows the metric (aim pose vs wrist), so it cannot jump mid-press.
+        const bool aimComputed = _aimExtEnabled &&
+                                 (aimState.status & XR_HAND_TRACKING_AIM_COMPUTED_BIT_FB) &&
+                                 (aimState.status & XR_HAND_TRACKING_AIM_VALID_BIT_FB);
+        VROHandPinchMetric metric = aimComputed ? VROHandPinchMetric::Strength
+                                                : VROHandPinchMetric::Distance;
+        if (_handPinch[hand].isPressed()) {
+            metric = _handPinch[hand].latchedMetric();
+        }
+
+        // ── Sample + aim pose for the chosen metric ───────────────────────────
         // Hit-test, processGazeEvent, laser update and onMove are NOT done
-        // here — `onProcess` consolidates them after this method returns,
-        // dispatching once per side (right + left) so each hand has
-        // independent hover/click/laser state. We only stash this hand's
-        // aim pose in the matching out-params for the caller to use.
-        bool aimComputed = _aimExtEnabled &&
-                           (aimState.status & XR_HAND_TRACKING_AIM_COMPUTED_BIT_FB);
-        bool          handAimValid   = false;
+        // here; `onProcess` dispatches them once per side after this returns.
+        bool          sampleValid = false;
+        float         sample      = 0.0f;
         VROVector3f   handAimPos;
         VROQuaternion handAimRot;
         VROVector3f   handAimForward;
-        if (aimComputed) {
-            handAimPos     = xrVec3ToVRO(aimState.aimPose.position);
-            handAimRot     = xrQuatToVRO(aimState.aimPose.orientation);
-            handAimForward = xrAimForward(aimState.aimPose);
-            handAimValid   = true;
+        if (metric == VROHandPinchMetric::Strength) {
+            if (aimComputed) {
+                handAimPos     = xrVec3ToVRO(aimState.aimPose.position);
+                handAimRot     = xrQuatToVRO(aimState.aimPose.orientation);
+                handAimForward = xrAimForward(aimState.aimPose);
+                sample         = aimState.pinchStrengthIndex;
+                // Treat non-finite/out-of-range runtime values as a dropout
+                // before publishing this pose. The grace window must hold the
+                // last known-good ray instead of moving a drag on bad strength.
+                const auto &ap = aimState.aimPose.position;
+                const auto &aq = aimState.aimPose.orientation;
+                const float qNorm = aq.x*aq.x + aq.y*aq.y + aq.z*aq.z + aq.w*aq.w;
+                const bool poseFinite = std::isfinite(ap.x) && std::isfinite(ap.y) &&
+                                        std::isfinite(ap.z) && std::isfinite(qNorm) &&
+                                        qNorm > 1e-6f &&
+                                        VROHandDirectionIsValid(handAimForward.x,
+                                                                handAimForward.y,
+                                                                handAimForward.z);
+                sampleValid    = poseFinite && VROHandSampleIsValid(metric, sample);
+            }
         } else {
-            // Fallback: derive aim from index proximal → tip direction,
-            // use wrist joint for position/orientation.
-            auto &indexTip  = jointLocs[XR_HAND_JOINT_INDEX_TIP_EXT];
-            auto &indexProx = jointLocs[XR_HAND_JOINT_INDEX_PROXIMAL_EXT];
-            auto &wrist     = jointLocs[XR_HAND_JOINT_WRIST_EXT];
-
-            bool tipValid   = (indexTip.locationFlags  & XR_SPACE_LOCATION_POSITION_VALID_BIT);
-            bool proxValid  = (indexProx.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
-            bool wristValid = (wrist.locationFlags     & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
-
-            if (tipValid && proxValid && wristValid) {
-                VROVector3f tipPos  = xrVec3ToVRO(indexTip.pose.position);
-                VROVector3f proxPos = xrVec3ToVRO(indexProx.pose.position);
-                handAimForward = (tipPos - proxPos);
-                handAimForward.normalize();
-                handAimPos     = xrVec3ToVRO(wrist.pose.position);
-                handAimRot     = xrQuatToVRO(wrist.pose.orientation);
-                handAimValid   = true;
+            // Ray: index proximal → tip direction, wrist for position and
+            // orientation. Pinch: thumb tip to index tip distance.
+            const auto &indexTip  = jointLocs[XR_HAND_JOINT_INDEX_TIP_EXT];
+            const auto &indexProx = jointLocs[XR_HAND_JOINT_INDEX_PROXIMAL_EXT];
+            const auto &thumbTip  = jointLocs[XR_HAND_JOINT_THUMB_TIP_EXT];
+            const auto &wrist     = jointLocs[XR_HAND_JOINT_WRIST_EXT];
+            const bool wristValid = validPosition(wrist) &&
+                                    (wrist.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
+            if (validPosition(indexTip) && validPosition(indexProx) &&
+                validPosition(thumbTip) && wristValid) {
+                const VROVector3f tipPos  = xrVec3ToVRO(indexTip.pose.position);
+                const VROVector3f proxPos = xrVec3ToVRO(indexProx.pose.position);
+                VROVector3f forward = tipPos - proxPos;
+                if (VROHandDirectionIsValid(forward.x, forward.y, forward.z)) {
+                    forward.normalize();
+                    handAimForward = forward;
+                    handAimPos     = xrVec3ToVRO(wrist.pose.position);
+                    handAimRot     = xrQuatToVRO(wrist.pose.orientation);
+                    const float dx = thumbTip.pose.position.x - indexTip.pose.position.x;
+                    const float dy = thumbTip.pose.position.y - indexTip.pose.position.y;
+                    const float dz = thumbTip.pose.position.z - indexTip.pose.position.z;
+                    sample      = std::sqrt(dx*dx + dy*dy + dz*dz);
+                    // Validate the measurement before publishing this pose;
+                    // overflow/non-finite joint deltas must use dropout handling.
+                    sampleValid = VROHandSampleIsValid(metric, sample);
+                }
             }
         }
 
-        if (handAimValid) {
-            if (hand == 0 && !skipLeft) {
-                // Left hand: only relevant when the left controller didn't
-                // provide an aim. Caller will dispatch via LeftController source.
-                leftAimValidOut    = true;
-                leftAimPosOut      = handAimPos;
-                leftAimRotOut      = handAimRot;
-                leftAimForwardOut  = handAimForward;
-            } else if (hand == 1 && !skipRight) {
-                rightAimValidOut   = true;
-                rightAimPosOut     = handAimPos;
-                rightAimRotOut     = handAimRot;
-                rightAimForwardOut = handAimForward;
-            }
-        }
-
-        if (!handAimValid) {
-            cancelHand();
+        struct HandAimSample {
+            VROVector3f pos;
+            VROQuaternion rot;
+            VROVector3f forward;
+        };
+        HandAimSample candidate{handAimPos, handAimRot, handAimForward};
+        HandAimSample lastHeld{held.pos, held.rot, held.forward};
+        if (!VROHandAcceptPoseSample(sampleValid, candidate, held.valid, lastHeld)) {
+            // Invalid samples never replace the cached pose or reach onMove.
+            dropoutHand();
             continue;
         }
 
-        // ── Pinch detection ───────────────────────────────────────────────────
-        // Prefer FB pinch strength (continuous 0-1) over raw tip distance.
-        bool pinched = false;
-        if (aimComputed) {
-            pinched = (aimState.pinchStrengthIndex >= 0.7f);
-        } else {
-            auto &thumbTip = jointLocs[XR_HAND_JOINT_THUMB_TIP_EXT];
-            auto &indexTip = jointLocs[XR_HAND_JOINT_INDEX_TIP_EXT];
-            if ((thumbTip.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
-                (indexTip.locationFlags  & XR_SPACE_LOCATION_POSITION_VALID_BIT)) {
-                float dx = thumbTip.pose.position.x - indexTip.pose.position.x;
-                float dy = thumbTip.pose.position.y - indexTip.pose.position.y;
-                float dz = thumbTip.pose.position.z - indexTip.pose.position.z;
-                pinched = (sqrtf(dx*dx + dy*dy + dz*dz) < 0.02f);
-            }
+        held.pos      = lastHeld.pos;
+        held.rot      = lastHeld.rot;
+        held.forward  = lastHeld.forward;
+        aimValidOut   = true;
+        aimPosOut     = lastHeld.pos;
+        aimRotOut     = lastHeld.rot;
+        aimForwardOut = lastHeld.forward;
+
+        const VROHandPinchEdge pinchEdge = (metric == VROHandPinchMetric::Strength)
+            ? _handPinch[hand].update(true, sample)
+            : _handPinch[hand].updateDistance(true, sample);
+        switch (pinchEdge) {
+            case VROHandPinchEdge::Down:
+                queueButtonEvent(source, VROEventDelegate::ClickState::ClickDown);
+                prevPinch = true;
+                break;
+            case VROHandPinchEdge::Up:
+                queueButtonEvent(source, VROEventDelegate::ClickState::ClickUp);
+                prevPinch = false;
+                break;
+            case VROHandPinchEdge::Cancel:
+                // Unreachable with a valid sample; keep the source consistent anyway.
+                releaseHandSource();
+                continue;
+            case VROHandPinchEdge::None:
+                break;
         }
-        if (pinched && !prevPinch)
-            queueButtonEvent(source, VROEventDelegate::ClickState::ClickDown);
-        else if (!pinched && prevPinch)
-            queueButtonEvent(source, VROEventDelegate::ClickState::ClickUp);
-        prevPinch = pinched;
 
         // ── Grab detection (middle tip to palm distance) ──────────────────────
-        auto &palm      = jointLocs[XR_HAND_JOINT_PALM_EXT];
-        auto &middleTip = jointLocs[XR_HAND_JOINT_MIDDLE_TIP_EXT];
-        if ((palm.locationFlags      & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
-            (middleTip.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) {
-            float dx = middleTip.pose.position.x - palm.pose.position.x;
-            float dy = middleTip.pose.position.y - palm.pose.position.y;
-            float dz = middleTip.pose.position.z - palm.pose.position.z;
-            bool grabbed = (sqrtf(dx*dx + dy*dy + dz*dz) < 0.06f);
-
-            if (grabbed && !prevGrab)
-                queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickDown);
-            else if (!grabbed && prevGrab)
-                queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickUp);
-            prevGrab = grabbed;
+        if (grabJointsValid) {
+            const float dx = middleJoint.pose.position.x - palmJoint.pose.position.x;
+            const float dy = middleJoint.pose.position.y - palmJoint.pose.position.y;
+            const float dz = middleJoint.pose.position.z - palmJoint.pose.position.z;
+            const float distance = std::sqrt(dx*dx + dy*dy + dz*dz);
+            if (std::isfinite(distance)) {
+                const bool grabbed = distance < 0.06f;
+                switch (_handGrab[hand].update(true, grabbed ? 1.0f : 0.0f)) {
+                    case VROHandPinchEdge::Down:
+                        queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickDown);
+                        prevGrab = true;
+                        break;
+                    case VROHandPinchEdge::Up:
+                        queueButtonEvent(gripSource, VROEventDelegate::ClickState::ClickUp);
+                        prevGrab = false;
+                        break;
+                    case VROHandPinchEdge::Cancel:
+                        cancelGrabSource();
+                        break;
+                    case VROHandPinchEdge::None:
+                        break;
+                }
+            } else {
+                cancelGrabSource();
+            }
+        } else {
+            // Cancel only the grab source; leave the independent pinch alive.
+            cancelGrabSource();
         }
     }
 }
@@ -891,6 +1017,8 @@ void VROInputControllerOpenXR::queueButtonEvent(int source, VROEventDelegate::Cl
 
 int VROInputControllerOpenXR::rayForSource(int source) const {
     switch (source) {
+        case ViroOculus::LeftHandGrip: return ViroOculus::LeftHand;
+        case ViroOculus::RightHandGrip: return ViroOculus::RightHand;
         case ViroOculus::AButton:
         case ViroOculus::RightGrip:
         case ViroOculus::RightThumbstick:

@@ -119,6 +119,34 @@ void VROInputControllerBase::cancelSource(int source) {
     }
 }
 
+void VROInputControllerBase::cancelButtonSource(int source) {
+    // No ClickUp will follow to end this button's drag, so end it here or the
+    // node keeps following the ray with nothing pressed. Checked before the
+    // capture below: a node that handles drags but not clicks has no capture.
+    if (_lastDraggedNode && _lastDraggedNode->_button == source) {
+        _lastDraggedNode->_draggedNode->setIsBeingDragged(false);
+        if (_lastDraggedNode->_transformNode) _lastDraggedNode->_transformNode->setIsBeingDragged(false);
+        _lastDraggedNode = nullptr;
+    }
+
+    auto captured = _lastClickedNodesBySource.find(source);
+    if (captured == _lastClickedNodesBySource.end() || !captured->second) {
+        return;
+    }
+
+    std::shared_ptr<VRONode> node = captured->second;
+    captured->second = nullptr;
+
+    // Empty coordinates identify a cancelled release. Do not route through
+    // onButtonEvent(ClickUp), which can complete a click on the current hit.
+    for (const auto &delegate : _delegates) {
+        delegate->onClick(source, node, VROEventDelegate::ClickUp, {});
+    }
+    if (node->getEventDelegate()) {
+        node->getEventDelegate()->onClick(source, node, VROEventDelegate::ClickUp, {});
+    }
+}
+
 void VROInputControllerBase::onButtonEvent(int source, VROEventDelegate::ClickState clickState) {
     // Resolve the click against the hit of the ray that carries this source
     // (a grip shares its hand's aim ray) so two simultaneous pointers don't
@@ -262,6 +290,7 @@ void VROInputControllerBase::onButtonEvent(int source, VROEventDelegate::ClickSt
         draggedObject->_originalHitLocation = rerouted ? draggableNode->getWorldPosition()
                                                        : hit->getLocation();
         draggedObject->_source = sourceAware ? ray : kUnownedSource;
+        draggedObject->_button = source;
         draggedObject->_position = _lastKnownPosition;
         draggedObject->_forward = _lastKnownForward;
         _lastDraggedNode = draggedObject;

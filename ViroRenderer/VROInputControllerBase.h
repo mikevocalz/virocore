@@ -145,6 +145,9 @@ public:
     void onButtonEvent(int source, VROEventDelegate::ClickState clickAction);
     // Tracking loss releases capture without synthesizing a Clicked activation.
     void cancelSource(int source);
+    // Cancel one button capture, and the drag it started, without cancelling
+    // other buttons sharing its ray.
+    void cancelButtonSource(int source);
     std::map<int, VROVector3f> _canvasHoverPositions;
     void onTouchpadEvent(int source, VROEventDelegate::TouchState touchAction, float lastKnownX, float lastKnownY);
     
@@ -238,6 +241,12 @@ protected:
          report under different source ids.
          */
         int _source;
+
+        /*
+         Button whose ClickDown started the drag. A grip and a pinch share one
+         ray, so cancelling a button must know whether the drag is its own.
+         */
+        int _button;
 
         /*
          Owning ray's latest pose. Drag math reads these rather than the shared
