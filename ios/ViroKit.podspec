@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name                = 'ViroKit'
-  s.version             = '1.0'
+  s.version             = '3.5.0-moyo.1'
   s.summary             = 'Framework containing the ViroRenderer'
   s.description         = <<-DESC
     ViroKit is the core rendering framework for ViroReact.

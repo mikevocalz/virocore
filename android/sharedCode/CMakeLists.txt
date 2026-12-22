@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.4.1)
+cmake_minimum_required(VERSION 3.22.1)
 
 # Due to some changes, we need to increase the recursion depth to 1024:
 # https://github.com/jeremyong/Selene/issues/167#issuecomment-267751122
@@ -148,6 +148,7 @@ add_library( # Sets the name of the library.
              ${VIRO_ANDROID_SRC}/VRORivePanel.cpp
              ${VIRO_ANDROID_SRC}/VROHandOcclusionOpenXR.cpp
              ${VIRO_ANDROID_SRC}/VROHandJointsOpenXR.cpp
+             ${VIRO_ANDROID_SRC}/VROHandUpdateOpenXR.cpp
              ${VIRO_ANDROID_SRC}/VROARSessionOpenXR.cpp
              ${VIRO_ANDROID_SRC}/VROARSessionOpenXRSharedFrame.cpp
              ${VIRO_ANDROID_SRC}/Colocation_JNI.cpp
@@ -375,6 +376,7 @@ add_library( # Sets the name of the library.
 
              # AR (Image Tracking)
              ../../ViroRenderer/VROARImageTargetAndroid.cpp
+             ${VIRO_RENDERER_SRC}/VROImageTrackerORB.cpp    # image targets on Quest (passthrough camera)
 
              # Animation
              ${VIRO_RENDERER_SRC}/VROTimingFunction.cpp
@@ -657,6 +659,10 @@ target_link_libraries( # Specifies the target library.
                        ${lib-z}
                        "-Wl,-z,max-page-size=16384"
         )
+
+# Some JNI sources include openxr_platform.h before VROSceneRendererOpenXR.h.
+# Enable the camera timestamp extension on the first include in every source.
+target_compile_definitions(viro_renderer PRIVATE XR_USE_TIMESPEC)
 
 # rive-runtime, linked statically with hidden symbols (arm64-v8a only). See
 # docs/RIVE_RUNTIME.md and android/rive/ViroRive.cmake.

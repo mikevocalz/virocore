@@ -21,12 +21,12 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
-      - name: Install pinned Eskiu v0.14.0
+      - name: Install pinned Eskiu v0.17.0
         shell: bash
         run: |
           set -euo pipefail
-          url="https://github.com/eskiu-lang/eskiu/releases/download/v0.14.0/eskiuc-linux-x86_64.tar.gz"
-          expected="4d6bb09c9995991e32c178fd5d4bcdd85e4652c750ce4f578c386fd5e8f2eb50"
+          url="https://github.com/eskiu-lang/eskiu/releases/download/v0.17.0/eskiuc-linux-x86_64.tar.gz"
+          expected="44745cd93018ec1aac3d6dbb2f39cc1f2bd977b3f5593908e7e2e329a7a92556"
           curl -fsSL "$url" -o /tmp/eskiuc.tar.gz
           echo "$expected  /tmp/eskiuc.tar.gz" | sha256sum -c -
           mkdir -p /tmp/eskiu

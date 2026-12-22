@@ -205,7 +205,9 @@ void VROInputControllerBase::onButtonEvent(int source, VROEventDelegate::ClickSt
     // deliberately not a condition here.
     double now = VROTimeCurrentMillis();
     std::shared_ptr<VRONode> sticky;
-    if (lastHovered != nullptr && pending.startedMillis >= 0 &&
+    if (!_clickGraceEnabled) {
+        // No grace: the click goes to what is under the pointer.
+    } else if (lastHovered != nullptr && pending.startedMillis >= 0 &&
         (now - pending.startedMillis) < kClickGraceMillis) {
         sticky = getNodeToHandleEvent(VROEventDelegate::EventAction::OnClick, lastHovered);
     } else if (focusedNode == nullptr && lastExit.node != nullptr &&
@@ -235,6 +237,13 @@ void VROInputControllerBase::onButtonEvent(int source, VROEventDelegate::ClickSt
             }
         } else {
             completed = pressed && focusedNode == nullptr;
+        }
+        if (_pressCancelled) {
+            completed = false;
+        }
+        std::shared_ptr<VRODraggedObject> swipe = getDraggedObject(ray);
+        if (swipe != nullptr && swipe->_movedPastSlop) {
+            completed = false;
         }
     }
 
@@ -356,6 +365,11 @@ void VROInputControllerBase::onButtonEvent(int source, VROEventDelegate::ClickSt
             draggedObject->_position = _lastKnownPosition;
             draggedObject->_forward = _lastKnownForward;
         }
+        // The drag types that move the node set this again at DragState::Start; a FixedToPlane
+        // drag replaces _originalHitLocation there, so this is the only record of the press's
+        // reach, which the Quest laser uses for drags that leave the node in place.
+        draggedObject->_draggedDistanceFromController =
+            draggedObject->_originalHitLocation.distanceAccurate(draggedObject->_position);
         draggedObject->_lastNotifiedPosition = _lastDraggedNodePosition;
         draggedObject->_dragState = VROEventDelegate::DragState::Start;
         _draggedObjects[draggedObject->_source] = draggedObject;
@@ -546,11 +560,20 @@ void VROInputControllerBase::processDragging(int source) {
         case VRODragType::FixedToWorld: // this is only supported in AR, so default to FixedDistance here
         case VRODragType::FixedDistance:
         case VRODragType::FixedDistanceOrigin:
+        case VRODragType::ReportOnly:
             draggedToPosition = getDragPositionFixedDistance(drag);
             break;
     }
 
-    applyDragTransform(drag, draggedToPosition);
+    bool reportOnly = draggedNode->getDragType() == VRODragType::ReportOnly;
+    if (reportOnly) {
+        float slop = ON_SWIPE_SLOP_RADIANS * drag->_draggedDistanceFromController;
+        if (draggedToPosition.distance(drag->_originalDraggedNodePosition) > slop) {
+            drag->_movedPastSlop = true;
+        }
+    } else {
+        applyDragTransform(drag, draggedToPosition);
+    }
 
     /*
      To avoid spamming the JNI / JS bridge, throttle the notification
@@ -559,7 +582,8 @@ void VROInputControllerBase::processDragging(int source) {
     float distance = draggedToPosition.distance(drag->_lastNotifiedPosition);
     const bool precisionSurface = draggedNode->getHighAccuracyEvents() &&
                                   draggedNode->getDragTransform() == VRODragTransform::None;
-    if (!VROShouldEmitDragSample(distance, precisionSurface, ON_DRAG_DISTANCE_THRESHOLD)) {
+    if (!VROShouldEmitDragSample(distance, precisionSurface,
+                                 reportOnly ? ON_REPORT_DISTANCE_THRESHOLD : ON_DRAG_DISTANCE_THRESHOLD)) {
         return;
     }
 
