@@ -259,6 +259,33 @@ static void initiallyClosedGrabPresses() {
     CHECK(pinch.update(true, 1.0f) == Edge::None);
 }
 
+// The renderer polls from the first frame, so a hand that comes into view
+// already closed is always preceded by untracked frames. Those must not use up
+// the grab's initial arm; losing a hand that was tracked still disarms.
+static void initialArmSurvivesUntrackedFrames() {
+    VROHandPinchState grab(true);
+    for (int i = 0; i < 2 * kGrace; ++i) {
+        CHECK(grab.invalidSample() == Edge::None);
+    }
+    CHECK(grab.isArmed());
+    CHECK(grab.update(true, 1.0f) == Edge::Down);
+    CHECK(grab.update(true, 0.0f) == Edge::Up);
+    CHECK(grab.invalidSample() == Edge::None);
+    CHECK(!grab.isArmed());
+    CHECK(grab.update(true, 1.0f) == Edge::None);
+
+    // cancel() (controller owns the side, tracking disabled) always disarms.
+    VROHandPinchState held(true);
+    CHECK(held.cancel() == Edge::None);
+    CHECK(held.update(true, 1.0f) == Edge::None);
+
+    // Pinch never gains an arm from untracked frames.
+    VROHandPinchState pinch;
+    CHECK(pinch.invalidSample() == Edge::None);
+    CHECK(!pinch.isArmed());
+    CHECK(pinch.update(true, 1.0f) == Edge::None);
+}
+
 struct TestHandPose {
     int position;
     int orientation;
@@ -309,6 +336,7 @@ int main() {
     metricLatchAcrossPress();
     independentHands();
     initiallyClosedGrabPresses();
+    initialArmSurvivesUntrackedFrames();
     sampleValidationAndPosePublicationGate();
     if (g_failures != 0) {
         std::fprintf(stderr, "VROHandPinchStateTest: %d check(s) failed\n", g_failures);

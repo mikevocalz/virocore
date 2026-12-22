@@ -764,7 +764,11 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
                 [gripSource](const std::pair<int, VROEventDelegate::ClickState> &edge) {
                     return edge.first == gripSource;
                 }), _pendingButtons.end());
-            _handGrab[hand].cancel();
+            if (_handGrab[hand].isPressed()) {
+                _handGrab[hand].cancel();
+            } else {
+                _handGrab[hand].invalidSample();
+            }
             VROInputControllerBase::cancelButtonSource(gripSource);
             prevGrab = false;
         };
@@ -779,7 +783,9 @@ void VROInputControllerOpenXR::processHands(XrSpace baseSpace, XrTime time,
                 cancelHandNow();
                 return;
             }
-            _handGrab[hand].cancel();
+            // Not cancel(): frames before the hand is first tracked land here,
+            // and must not spend the grab's initial arm.
+            _handGrab[hand].invalidSample();
             const VROHandPinchEdge edge = _handPinch[hand].invalidSample();
             if (edge == VROHandPinchEdge::None && _handPinch[hand].isPressed() && held.valid) {
                 aimValidOut   = true;

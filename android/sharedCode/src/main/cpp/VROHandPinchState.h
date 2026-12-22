@@ -72,6 +72,8 @@ public:
 
     // A frame with no usable reading at all (tracking lost, joints invalid).
     // Counts against the grace window while pressed; disarms while released.
+    // Before the first valid sample there is nothing to disarm, so an initial
+    // arm survives the untracked frames that precede the hand coming into view.
     VROHandPinchEdge invalidSample() {
         return updateThresholds(metric, /*valid=*/false, /*press=*/false, /*release=*/false);
     }
@@ -114,9 +116,10 @@ private:
             lastMetric = sampleMetric;
         }
         if (!valid) {
-            armed = false;
+            if (sampled) armed = false;
             return VROHandPinchEdge::None;
         }
+        sampled = true;
         if (!armed) {
             if (release) armed = true;
             return VROHandPinchEdge::None;
@@ -142,6 +145,7 @@ private:
     // Disarmed at start. A hand that is already pinching when tracking begins
     // (or resumes, or is re-enabled) must open before it can click.
     bool armed = false;
+    bool sampled = false;  // a valid reading has been seen
     int invalidSamples = 0;
     VROHandPinchMetric metric = VROHandPinchMetric::None;      // latched by the open press
     VROHandPinchMetric lastMetric = VROHandPinchMetric::None;  // last metric sampled while released
