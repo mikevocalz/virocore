@@ -210,6 +210,20 @@ typedef struct {
    (defined in VROSharedStructures.h)
    --------------------------------------- */
 
+// VROMaterialSubstrateMetal makes this true for a material with a modifier that changes the
+// matrices. The others use the matrix that the depth-only shaders use too, for exactly the
+// same depth.
+constant bool kVROModifiesTransforms = false;
+
+static float4 VROClipPosition(VROShaderGeometry geometry, VROTransforms transforms,
+                              constant VROViewUniforms &view) {
+    const float4 position = float4(geometry.position, 1.0);
+    if (kVROModifiesTransforms) {
+        return transforms.projection_matrix * (transforms.view_matrix * (transforms.model_matrix * position));
+    }
+    return view.modelview_projection_matrix * position;
+}
+
 /* ---------------------------------------
    SHARED LIGHTING FUNCTIONS
  --------------------------------------- */
@@ -443,8 +457,7 @@ vertex VROConstantLightingVertexOut constant_lighting_vertex(VRORendererAttribut
     float3 v_position = (_transforms.model_matrix * float4(_geometry.position, 1.0)).xyz;
 
     VROShaderVertex _vertex;
-    _vertex.position = _transforms.projection_matrix *
-                       (_transforms.view_matrix * float4(v_position, 1.0));
+    _vertex.position = VROClipPosition(_geometry, _transforms, view);
 
 #pragma vertex_modifier_body
 
@@ -597,8 +610,7 @@ vertex VROLambertLightingVertexOut lambert_lighting_vertex(VRORendererAttributes
     float3 v_position = (_transforms.model_matrix * float4(_geometry.position, 1.0)).xyz;
 
     VROShaderVertex _vertex;
-    _vertex.position = _transforms.projection_matrix *
-                       (_transforms.view_matrix * float4(v_position, 1.0));
+    _vertex.position = VROClipPosition(_geometry, _transforms, view);
 
 #pragma vertex_modifier_body
     
@@ -867,8 +879,7 @@ vertex VROPhongLightingVertexOut phong_lighting_vertex(VRORendererAttributes att
     float3 v_position = (_transforms.model_matrix * float4(_geometry.position, 1.0)).xyz;
 
     VROShaderVertex _vertex;
-    _vertex.position = _transforms.projection_matrix *
-                       (_transforms.view_matrix * float4(v_position, 1.0));
+    _vertex.position = VROClipPosition(_geometry, _transforms, view);
 
 #pragma vertex_modifier_body
     
@@ -1188,8 +1199,7 @@ vertex VROBlinnLightingVertexOut blinn_lighting_vertex(VRORendererAttributes att
     float3 v_position = (_transforms.model_matrix * float4(_geometry.position, 1.0)).xyz;
 
     VROShaderVertex _vertex;
-    _vertex.position = _transforms.projection_matrix *
-                       (_transforms.view_matrix * float4(v_position, 1.0));
+    _vertex.position = VROClipPosition(_geometry, _transforms, view);
 
 #pragma vertex_modifier_body
     
@@ -1615,8 +1625,7 @@ vertex VROPBRLightingVertexOut pbr_lighting_vertex(VRORendererAttributes attribu
     const float3 v_position = (_transforms.model_matrix * float4(_geometry.position, 1.0)).xyz;
 
     VROShaderVertex _vertex;
-    _vertex.position = _transforms.projection_matrix *
-                       (_transforms.view_matrix * float4(v_position, 1.0));
+    _vertex.position = VROClipPosition(_geometry, _transforms, view);
 
 #pragma vertex_modifier_body
 

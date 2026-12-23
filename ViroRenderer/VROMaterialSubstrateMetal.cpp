@@ -263,6 +263,12 @@ void VROMaterialSubstrateMetal::inflateModifiers(std::string &source,
     VROStringUtil::replaceAll(source, "struct VROCustomUniforms {",
                               std::string(VROMetalShaderTranslator::supportSource()) + "struct VROCustomUniforms {");
     addTextureParameters(source, _modifierTranslator->getSamplers());
+    if (std::any_of(modifiers.begin(), modifiers.end(), [](const std::shared_ptr<VROShaderModifier> &modifier) {
+        return modifier->getEntryPoint() == VROShaderEntryPoint::Geometry &&
+               modifier->getBodySource().find("_transforms.") != std::string::npos;
+    })) {
+        VROStringUtil::replaceAll(source, "kVROModifiesTransforms = false", "kVROModifiesTransforms = true");
+    }
 
     // Several modifiers can share an entry point. Each gets a scope of its own.
     std::map<std::string, std::string> bodies;
