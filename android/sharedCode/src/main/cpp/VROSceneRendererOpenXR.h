@@ -608,8 +608,6 @@ private:
     jfloatArray _spatialStylusArray = nullptr;
     jmethodID _onSpatialStylusMethod = nullptr;
     bool _lastSpatialStylusActive = false;
-    jmethodID _onSpatialStylusMethod = nullptr;
-    bool _lastSpatialStylusActive = false;
     std::atomic<bool>   _handJointsEnabled { false };
     jfloatArray         _handJointsArray    = nullptr;
     jmethodID           _onHandJointsMethod = nullptr;
