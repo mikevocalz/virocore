@@ -2,7 +2,7 @@
 //  VRORivePanelContent.h
 //  ViroRenderer
 //
-//  The instantiated half of a Rive file for VRORivePanelScene: artboard
+//  The instantiated half of a Rive file for VRORivePanelPlayer: artboard
 //  instance, state machine instance and view-model instance. Includes rive
 //  headers, so only rive-flagged sources (viro_rive_sources) and the host test
 //  include it.

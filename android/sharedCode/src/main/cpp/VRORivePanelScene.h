@@ -2,13 +2,13 @@
 //  VRORivePanelScene.h
 //  ViroRenderer
 //
-//  The rive-runtime half of VRORivePanel: render context, File, and the
-//  artboard, state machine and view-model instance (VRORivePanelContent). Lives on the panel's worker thread
-//  and requires that thread's EGL context to be current for every call,
-//  including destruction. No rive type appears in this header; the .cpp and
-//  VRORivePanelContent.cpp are the only VRORivePanel sources that include
-//  rive headers and are compiled through viro_rive_sources() (C++17, no RTTI
-//  or exceptions, hidden).
+//  The rive-runtime half of VRORivePanel: the GLES render context and its
+//  targets, plus the File and its content (VRORivePanelPlayer). Lives on the
+//  panel's worker thread and requires that thread's EGL context to be current
+//  for every call, including destruction. No rive type appears in this header;
+//  the .cpp, VRORivePanelPlayer.cpp and VRORivePanelContent.cpp are the only
+//  VRORivePanel sources that include rive headers and are compiled through
+//  viro_rive_sources() (C++17, no RTTI or exceptions, hidden).
 //
 
 #pragma once

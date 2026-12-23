@@ -31,10 +31,8 @@
 
 #include "VRORivePanelScene.h"
 
-#include "VRORivePanelContent.h"
+#include "VRORivePanelPlayer.h"
 
-#include "rive/math/circle_constant.hpp"
-#include "rive/math/raw_path.hpp"
 #include "rive/renderer/gl/render_context_gl_impl.hpp"
 #include "rive/renderer/gl/render_target_gl.hpp"
 #include "rive/renderer/render_context.hpp"
@@ -45,37 +43,6 @@
 #define RIVE_PANEL_LOG_TAG "ViroRivePanel"
 
 namespace {
-
-const char *importResultName(rive::ImportResult result) {
-    switch (result) {
-        case rive::ImportResult::success: return "success";
-        case rive::ImportResult::unsupportedVersion: return "unsupported version";
-        case rive::ImportResult::malformed: return "malformed";
-    }
-    return "unknown";
-}
-
-// The panel's shape in panel pixels: a rect, or a rounded rect for r > 0.
-rive::rcp<rive::RenderPath> makePanelShapePath(rive::Factory *factory, float w, float h, float r) {
-    rive::RawPath path;
-    if (r <= 0.0f) {
-        path.addRect(rive::AABB(0.0f, 0.0f, w, h));
-        return factory->makeRenderPath(path, rive::FillRule::nonZero);
-    }
-    // Cubic quarter circles, same constant rive uses for ovals.
-    const float c = r * rive::icircleConstant;
-    path.moveTo(r, 0.0f);
-    path.lineTo(w - r, 0.0f);
-    path.cubicTo(w - c, 0.0f, w, c, w, r);
-    path.lineTo(w, h - r);
-    path.cubicTo(w, h - c, w - c, h, w - r, h);
-    path.lineTo(r, h);
-    path.cubicTo(c, h, 0.0f, h - c, 0.0f, h - r);
-    path.lineTo(0.0f, r);
-    path.cubicTo(0.0f, c, c, 0.0f, r, 0.0f);
-    path.close();
-    return factory->makeRenderPath(path, rive::FillRule::nonZero);
-}
 
 const char *interlockModeName(rive::gpu::InterlockMode mode) {
     switch (mode) {
@@ -134,13 +101,7 @@ struct VRORivePanelScene::State {
     int targetHeight = 0;
     rive::rcp<rive::gpu::TextureRenderTargetGL> textureTarget;
 
-    rive::rcp<rive::File> file;
-    // Reset before file is replaced: instances point into the file they came from.
-    VRORivePanelContent content;
-
-    rive::rcp<rive::RenderPath> shapePath;
-    float shapeWidth = 0.0f, shapeHeight = 0.0f, shapeRadius = -1.0f;
-    rive::rcp<rive::RenderPaint> backgroundPaint;
+    VRORivePanelPlayer player;
 
     uint64_t frameNumber = 0;
 };
@@ -163,161 +124,50 @@ VRORivePanelScene::~VRORivePanelScene() = default;
 
 bool VRORivePanelScene::load(const uint8_t *bytes, size_t length, const std::string &artboard,
                              const std::string &stateMachine, std::string *error) {
-    rive::ImportResult result = rive::ImportResult::malformed;
     // The render context is the factory, so paths, paints and fonts are
     // created as GPU-backed objects of this context.
-    rive::rcp<rive::File> file =
-        rive::File::import(rive::Span<const uint8_t>(bytes, length), _state->context.get(), &result);
-    if (file == nullptr || result != rive::ImportResult::success) {
-        *error = std::string("rive::File::import: ") + importResultName(result);
-        return false;
-    }
-    VRORivePanelContent content;
-    std::string instantiateNote;
-    if (!VRORivePanelInstantiate(*file, artboard, stateMachine, &content, &instantiateNote)) {
-        *error = instantiateNote;
-        return false;
-    }
-    _state->content.reset();
-    _state->file = std::move(file);
-    _state->content = std::move(content);
-    *error = instantiateNote;
-    return true;
+    return _state->player.load(_state->context.get(), bytes, length, artboard, stateMachine, error);
 }
 
 bool VRORivePanelScene::selectArtboard(const std::string &artboard, const std::string &stateMachine,
                                        std::string *error) {
-    if (_state->file == nullptr) {
-        return true; // Applied when a file loads.
-    }
-    VRORivePanelContent content;
-    if (!VRORivePanelInstantiate(*_state->file, artboard, stateMachine, &content, error)) {
-        return false;
-    }
-    _state->content = std::move(content);
-    return true;
+    return _state->player.selectArtboard(artboard, stateMachine, error);
 }
 
 bool VRORivePanelScene::selectStateMachine(const std::string &stateMachine, std::string *error) {
-    if (_state->content.artboard == nullptr) {
-        return true;
-    }
-    std::unique_ptr<rive::StateMachineInstance> machine =
-        VRORivePanelMakeStateMachine(_state->content.artboard.get(), stateMachine);
-    if (machine == nullptr) {
-        *error = stateMachine.empty()
-                     ? "artboard \"" + _state->content.artboard->name() + "\" has no state machine"
-                     : "artboard \"" + _state->content.artboard->name() +
-                           "\" has no state machine named \"" + stateMachine + "\"";
-        return false;
-    }
-    _state->content.stateMachine = std::move(machine);
-    if (_state->content.viewModel != nullptr) {
-        _state->content.stateMachine->bindViewModelInstance(_state->content.viewModel->instance());
-    }
-    _state->content.stateMachine->advanceAndApply(0.0f);
-    return true;
+    return _state->player.selectStateMachine(stateMachine, error);
 }
 
-bool VRORivePanelScene::hasFile() const { return _state->file != nullptr; }
+bool VRORivePanelScene::hasFile() const { return _state->player.hasFile(); }
 
-bool VRORivePanelScene::hasArtboard() const { return _state->content.artboard != nullptr; }
+bool VRORivePanelScene::hasArtboard() const { return _state->player.hasArtboard(); }
 
-VRORiveRect VRORivePanelScene::artboardBounds() const {
-    if (_state->content.artboard == nullptr) return {};
-    const rive::AABB bounds = _state->content.artboard->bounds();
-    return VRORiveRect{bounds.left(), bounds.top(), bounds.right(), bounds.bottom()};
-}
-
-namespace {
-
-bool requireViewModel(const VRORivePanelContent &content, const std::string &path,
-                      std::string *error) {
-    if (content.viewModel != nullptr) return true;
-    *error = content.artboard == nullptr
-                 ? "view-model write to \"" + path + "\" before any artboard is loaded"
-                 : "artboard \"" + content.artboard->name() + "\" has no view model; dropped \"" +
-                       path + "\"";
-    return false;
-}
-
-std::string missingProperty(const char *kind, const std::string &path) {
-    return std::string("view model has no ") + kind + " property \"" + path + "\"";
-}
-
-} // namespace
+VRORiveRect VRORivePanelScene::artboardBounds() const { return _state->player.artboardBounds(); }
 
 bool VRORivePanelScene::setNumber(const std::string &path, float value, std::string *error) {
-    if (!requireViewModel(_state->content, path, error)) return false;
-    rive::ViewModelInstanceNumberRuntime *property = _state->content.viewModel->propertyNumber(path);
-    if (property == nullptr) {
-        *error = missingProperty("number", path);
-        return false;
-    }
-    property->value(value);
-    return true;
+    return _state->player.setNumber(path, value, error);
 }
 
 bool VRORivePanelScene::setBoolean(const std::string &path, bool value, std::string *error) {
-    if (!requireViewModel(_state->content, path, error)) return false;
-    rive::ViewModelInstanceBooleanRuntime *property =
-        _state->content.viewModel->propertyBoolean(path);
-    if (property == nullptr) {
-        *error = missingProperty("boolean", path);
-        return false;
-    }
-    property->value(value);
-    return true;
+    return _state->player.setBoolean(path, value, error);
 }
 
 bool VRORivePanelScene::setString(const std::string &path, const std::string &value,
                                   std::string *error) {
-    if (!requireViewModel(_state->content, path, error)) return false;
-    rive::ViewModelInstanceStringRuntime *property = _state->content.viewModel->propertyString(path);
-    if (property == nullptr) {
-        *error = missingProperty("string", path);
-        return false;
-    }
-    property->value(value);
-    return true;
+    return _state->player.setString(path, value, error);
 }
 
 bool VRORivePanelScene::fireTrigger(const std::string &path, std::string *error) {
-    if (!requireViewModel(_state->content, path, error)) return false;
-    rive::ViewModelInstanceTriggerRuntime *property =
-        _state->content.viewModel->propertyTrigger(path);
-    if (property == nullptr) {
-        *error = missingProperty("trigger", path);
-        return false;
-    }
-    property->trigger();
-    return true;
+    return _state->player.fireTrigger(path, error);
 }
 
 void VRORivePanelScene::pointer(VRORivePointerAction action, float artboardX, float artboardY,
                                 int pointerId) {
-    rive::StateMachineInstance *machine = _state->content.stateMachine.get();
-    if (machine == nullptr) return;
-    const rive::Vec2D position(artboardX, artboardY);
-    // state_machine_instance.hpp:193-203. pointerDown/Up take no timestamp at
-    // this pin; pointerMove's defaults to 0.
-    switch (action) {
-        case VRORivePointerAction::Down: machine->pointerDown(position, pointerId); break;
-        case VRORivePointerAction::Move: machine->pointerMove(position, 0.0f, pointerId); break;
-        case VRORivePointerAction::Up: machine->pointerUp(position, pointerId); break;
-        case VRORivePointerAction::Exit: machine->pointerExit(position, pointerId); break;
-        case VRORivePointerAction::Drop: break;
-    }
+    _state->player.pointer(action, artboardX, artboardY, pointerId);
 }
 
 bool VRORivePanelScene::advance(float elapsedSeconds) {
-    if (_state->content.stateMachine != nullptr) {
-        return _state->content.stateMachine->advanceAndApply(elapsedSeconds);
-    }
-    if (_state->content.artboard != nullptr) {
-        return _state->content.artboard->advance(elapsedSeconds);
-    }
-    return false;
+    return _state->player.advance(elapsedSeconds);
 }
 
 void VRORivePanelScene::releaseRenderTarget() {
@@ -354,16 +204,6 @@ bool VRORivePanelScene::render(int widthPx, int heightPx, const VRORiveAffine &a
     }
     if (renderTarget == nullptr) renderTarget = s.target.get();
 
-    const float w = float(widthPx);
-    const float h = float(heightPx);
-    const float r = VRORiveClampCornerRadius(cornerRadiusPx, w, h);
-    if (s.shapePath == nullptr || s.shapeWidth != w || s.shapeHeight != h || s.shapeRadius != r) {
-        s.shapePath = makePanelShapePath(s.context.get(), w, h, r);
-        s.shapeWidth = w;
-        s.shapeHeight = h;
-        s.shapeRadius = r;
-    }
-
     rive::gpu::RenderContext::FrameDescriptor frame;
     frame.renderTargetWidth = uint32_t(widthPx);
     frame.renderTargetHeight = uint32_t(heightPx);
@@ -372,27 +212,8 @@ bool VRORivePanelScene::render(int widthPx, int heightPx, const VRORiveAffine &a
     s.context->beginFrame(frame);
     {
         rive::RiveRenderer renderer(s.context.get());
-        renderer.save();
-        if (r > 0.0f) {
-            // Anti-aliased in Rive's coverage-based clip modes; in MSAA mode
-            // the clip is antialiased by the samples.
-            renderer.clipPath(s.shapePath.get());
-        }
-        if ((backgroundColor >> 24) != 0) {
-            if (s.backgroundPaint == nullptr) {
-                s.backgroundPaint = s.context->makeRenderPaint();
-                s.backgroundPaint->style(rive::RenderPaintStyle::fill);
-            }
-            s.backgroundPaint->color(backgroundColor);
-            renderer.drawPath(s.shapePath.get(), s.backgroundPaint.get());
-        }
-        if (s.content.artboard != nullptr) {
-            renderer.transform(rive::Mat2D(artboardToPanel.xx, artboardToPanel.xy,
-                                           artboardToPanel.yx, artboardToPanel.yy,
-                                           artboardToPanel.tx, artboardToPanel.ty));
-            s.content.artboard->draw(&renderer);
-        }
-        renderer.restore();
+        s.player.draw(s.context.get(), &renderer, widthPx, heightPx, artboardToPanel,
+                      cornerRadiusPx, backgroundColor);
     }
     rive::gpu::RenderContext::FlushResources flush;
     flush.renderTarget = renderTarget;
