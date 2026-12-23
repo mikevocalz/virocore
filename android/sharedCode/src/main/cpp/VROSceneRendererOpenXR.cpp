@@ -70,6 +70,7 @@ static constexpr const char *const kOptionalExtensions[] = {
     XR_FB_PASSTHROUGH_EXTENSION_NAME,           // mixed reality (Quest 2 BW, Quest 3 color)
     XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME,  // 90 / 120 Hz mode
     XR_EXT_HAND_TRACKING_EXTENSION_NAME,        // M3: skeletal hand tracking (26 joints)
+    "XR_LOGITECH_mx_ink_stylus_interaction",     // Logitech MX Ink pressure + spatial poses
     XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME,     // M3: aim pose + pinch strength from runtime
     XR_EXT_PLANE_DETECTION_EXTENSION_NAME,      // M5: real-time plane detection (cross-vendor)
     XR_FB_SCENE_EXTENSION_NAME,                 // M5: Meta room model (Space Setup) — bbox/boundary/labels
@@ -260,6 +261,7 @@ VROSceneRendererOpenXR::VROSceneRendererOpenXR(VRORendererConfiguration config,
     _openxrDriver = std::make_shared<VRODriverOpenGLAndroidOpenXR>(gvrAudio);
     _driver = _openxrDriver;  // base class std::shared_ptr<VRODriverOpenGLAndroid>
     _inputController = std::make_shared<VROInputControllerOpenXR>(_openxrDriver);
+    _inputController->setLogitechStylusAvailable(_logitechStylusAvailable);
     _inputController->createActionSet(_instance, _session, _eyeGazeSupported,
                                       _handInteractionAvailable,
                                       _bdControllerAvailable,
@@ -443,6 +445,8 @@ bool VROSceneRendererOpenXR::initOpenXR() {
                 ALOGV("Optional extension enabled: %s", optExt);
                 if (strcmp(optExt, XR_EXT_HAND_TRACKING_EXTENSION_NAME) == 0)
                     _handTrackingAvailable = true;
+                if (strcmp(optExt, "XR_LOGITECH_mx_ink_stylus_interaction") == 0)
+                    _logitechStylusAvailable = true;
                 if (strcmp(optExt, XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME) == 0)
                     _handAimExtAvailable = true;
                 if (strcmp(optExt, XR_EXT_PLANE_DETECTION_EXTENSION_NAME) == 0)
@@ -2771,6 +2775,65 @@ void VROSceneRendererOpenXR::reportHandJoints(XrTime time) {
     }
 }
 
+void VROSceneRendererOpenXR::reportSpatialStylus(XrTime time) {
+    if (!_spatialStylusEnabled || !_inputController) {
+        _lastSpatialStylusActive = false;
+        return;
+    }
+    const VROSpatialStylusSample &sample = _inputController->getSpatialStylusSample();
+    if (!sample.active && !_lastSpatialStylusActive) return;
+
+    JNIEnv *env = nullptr;
+    if (_jvm->GetEnv((void **)&env, JNI_VERSION_1_6) != JNI_OK || env == nullptr) return;
+    constexpr jsize kFloatCount = 33;
+    if (_spatialStylusArray == nullptr) {
+        jfloatArray local = env->NewFloatArray(kFloatCount);
+        if (local == nullptr) { env->ExceptionClear(); return; }
+        _spatialStylusArray = (jfloatArray)env->NewGlobalRef(local);
+        env->DeleteLocalRef(local);
+        jclass cls = env->GetObjectClass(_jview);
+        _onSpatialStylusMethod = env->GetMethodID(cls, "onNativeSpatialStylus", "([F)V");
+        env->DeleteLocalRef(cls);
+        if (_onSpatialStylusMethod == nullptr) env->ExceptionClear();
+    }
+    if (_onSpatialStylusMethod == nullptr) return;
+
+    jfloat values[kFloatCount] = {};
+    values[0] = sample.active ? 1.0f : 0.0f;
+    values[1] = sample.tracked ? 1.0f : 0.0f;
+    values[2] = static_cast<float>(sample.hand);
+    values[3] = sample.tipPressure;
+    values[4] = sample.middlePressure;
+    values[5] = sample.frontPressed ? 1.0f : 0.0f;
+    values[6] = sample.frontDoubleTap ? 1.0f : 0.0f;
+    values[7] = sample.backPressed ? 1.0f : 0.0f;
+    values[8] = sample.backDoubleTap ? 1.0f : 0.0f;
+    values[9] = sample.systemPressed ? 1.0f : 0.0f;
+    values[10] = sample.docked ? 1.0f : 0.0f;
+    for (int i = 0; i < 3; ++i) values[11 + i] = sample.tipPosition[i];
+    for (int i = 0; i < 4; ++i) values[14 + i] = sample.tipOrientation[i];
+    for (int i = 0; i < 3; ++i) values[18 + i] = sample.aimPosition[i];
+    for (int i = 0; i < 4; ++i) values[21 + i] = sample.aimOrientation[i];
+    for (int i = 0; i < 3; ++i) values[25 + i] = sample.gripPosition[i];
+    for (int i = 0; i < 4; ++i) values[28 + i] = sample.gripOrientation[i];
+    values[32] = sample.timestampMs;
+
+    env->SetFloatArrayRegion(_spatialStylusArray, 0, kFloatCount, values);
+    env->CallVoidMethod(_jview, _onSpatialStylusMethod, _spatialStylusArray);
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+    }
+    _lastSpatialStylusActive = sample.active;
+}
+
+void VROSceneRendererOpenXR::releaseSpatialStylusArray(JNIEnv *env) {
+    if (env && _spatialStylusArray) env->DeleteGlobalRef(_spatialStylusArray);
+    _spatialStylusArray = nullptr;
+    _onSpatialStylusMethod = nullptr;
+    _lastSpatialStylusActive = false;
+}
+
 void VROSceneRendererOpenXR::releaseHandJointsArray(JNIEnv *env) {
     if (env && _handJointsArray) {
         env->DeleteGlobalRef(_handJointsArray);
@@ -2997,6 +3060,7 @@ void VROSceneRendererOpenXR::renderFrame() {
         }
 
         reportHandJoints(frameState.predictedDisplayTime);
+        reportSpatialStylus(frameState.predictedDisplayTime);
 
         // Locate the hands at this frame's predicted display time (the time
         // the views were located at) for the depth prepass in each eye.

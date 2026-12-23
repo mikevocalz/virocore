@@ -128,6 +128,7 @@ public class ViroViewOpenXR extends ViroView {
     private volatile InputFocusListener mInputFocusListener;
     private volatile RoomMoveListener mRoomMoveListener;
     private volatile HandJointsListener mHandJointsListener;
+    private volatile SpatialStylusListener mSpatialStylusListener;
     private volatile HandUpdateListener mHandUpdateListener;
     private Application mApplication; // for unregistering ActivityLifecycleCallbacks
     private boolean mResumed = false;  // tracks renderer.onResume / onPause balance
@@ -283,6 +284,7 @@ public class ViroViewOpenXR extends ViroView {
             mNativeRenderer.setHandTrackingEnabled(mPendingHandTrackingEnabled);
         }
         mNativeRenderer.setHandJointsEnabled(mHandJointsListener != null);
+        mNativeRenderer.setSpatialStylusEnabled(mSpatialStylusListener != null);
         if (mHandUpdateEnabled) {
             mNativeRenderer.setHandUpdateEnabled(true);
         }
@@ -1169,6 +1171,30 @@ public class ViroViewOpenXR extends ViroView {
      */
     public interface HandJointsListener {
         void onHandJoints(float[] joints);
+    }
+
+    /**
+     * Receives the active Logitech MX Ink sample on the render thread. Layout:
+     * active, tracked, hand, tipForce, middleForce, frontClick, frontDoubleTap,
+     * backClick, backDoubleTap, systemClick, docked, tip xyz+quat, aim xyz+quat,
+     * grip xyz+quat, timestampMs. The array is reused; copy values that outlive
+     * the callback and keep work short.
+     */
+    public interface SpatialStylusListener {
+        void onSpatialStylus(float[] sample);
+    }
+
+    public void setSpatialStylusListener(SpatialStylusListener listener) {
+        mSpatialStylusListener = listener;
+        if (mNativeRenderer != null) {
+            mNativeRenderer.setSpatialStylusEnabled(listener != null);
+        }
+    }
+
+    /** Called by native code on the render thread with the reused sample array. */
+    void onNativeSpatialStylus(float[] sample) {
+        SpatialStylusListener listener = mSpatialStylusListener;
+        if (listener != null) listener.onSpatialStylus(sample);
     }
 
     /**

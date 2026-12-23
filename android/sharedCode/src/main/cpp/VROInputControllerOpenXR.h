@@ -38,6 +38,27 @@
 class VROInputPresenterOpenXR;
 #include "VROHandUpdateOpenXR.h"
 
+struct VROSpatialStylusSample {
+    bool active = false;
+    bool tracked = false;
+    int hand = -1;
+    float tipPressure = 0;
+    float middlePressure = 0;
+    bool frontPressed = false;
+    bool frontDoubleTap = false;
+    bool backPressed = false;
+    bool backDoubleTap = false;
+    bool systemPressed = false;
+    bool docked = false;
+    float tipPosition[3] = {};
+    float tipOrientation[4] = {0, 0, 0, 1};
+    float aimPosition[3] = {};
+    float aimOrientation[4] = {0, 0, 0, 1};
+    float gripPosition[3] = {};
+    float gripOrientation[4] = {0, 0, 0, 1};
+    float timestampMs = 0;
+};
+
 class VROInputControllerOpenXR : public VROInputControllerBase {
 public:
     explicit VROInputControllerOpenXR(std::shared_ptr<VRODriver> driver)
@@ -51,6 +72,9 @@ public:
      * xrAttachSessionActionSets. Must be called before the session enters
      * XR_SESSION_STATE_READY.
      */
+    void setLogitechStylusAvailable(bool available) { _logitechStylusAvailable = available; }
+    const VROSpatialStylusSample &getSpatialStylusSample() const { return _spatialStylusSample; }
+
     bool createActionSet(XrInstance instance, XrSession session,
                          bool eyeGazeSupported = false,
                          bool handInteractionSupported = false,
@@ -222,6 +246,22 @@ private:
     // Additive input source: when the device reports eye-tracking support, the
     // gaze pose drives an extra ViroOculus::EyeGaze ray that feeds the same
     // hit-test / onHover path as the controllers. Disabled (no-op) otherwise.
+    bool _logitechStylusAvailable = false;
+    XrPath _logitechStylusProfilePath = XR_NULL_PATH;
+    XrPath _logitechStylusHandPaths[2] = {XR_NULL_PATH, XR_NULL_PATH};
+    XrAction _stylusTipPoseActions[2] = {};
+    XrAction _stylusTipForceActions[2] = {};
+    XrAction _stylusMiddleForceActions[2] = {};
+    XrAction _stylusFrontClickActions[2] = {};
+    XrAction _stylusFrontDoubleTapActions[2] = {};
+    XrAction _stylusBackClickActions[2] = {};
+    XrAction _stylusBackDoubleTapActions[2] = {};
+    XrAction _stylusSystemClickActions[2] = {};
+    XrAction _stylusDockedActions[2] = {};
+    XrSpace _stylusTipSpaces[2] = {};
+    VROSpatialStylusSample _spatialStylusSample{};
+    void updateSpatialStylusSample(XrSession session, XrSpace baseSpace, XrTime time);
+
     XrAction _eyeGazePoseAction = XR_NULL_HANDLE;
     XrSpace  _eyeGazeSpace      = XR_NULL_HANDLE;
     bool     _eyeGazeEnabled    = false;
