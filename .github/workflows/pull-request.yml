@@ -132,6 +132,25 @@ jobs:
           cd ios
           pod install --verbose
         shell: bash
+      - name: Find the Rive runtimes
+        id: rive
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            apple/rive/out
+            apple/rive/dependencies
+          key: apple-rive-ios-xcode${{ matrix.xcode }}-${{ hashFiles('android/rive/RIVE_RUNTIME_COMMIT', 'apple/rive/premake5.lua', 'scripts/build-rive-runtime-apple.sh') }}
+      - name: Build the Rive runtimes
+        if: steps.rive.outputs.cache-hit != 'true'
+        run: scripts/build-rive-runtime-apple.sh ios-device ios-simulator
+      - name: Keep the Rive runtimes
+        if: steps.rive.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            apple/rive/out
+            apple/rive/dependencies
+          key: ${{ steps.rive.outputs.cache-primary-key }}
       - name: Build and stage iOS framework
         run: bash scripts/build_ios_framework.sh
 
