@@ -85,7 +85,7 @@ public:
      Set the uniforms required to render this material on the encoder: the material's at
      buffer index 2, and those of its shader modifiers at 3.
      */
-    void bindMaterialUniforms(float opacity, const VROGeometry &geometry,
+    void bindMaterialUniforms(float opacity, const VROGeometry &geometry, VRODriver &driver,
                               id <MTLRenderCommandEncoder> encoder);
 
     /*

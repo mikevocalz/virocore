@@ -136,6 +136,11 @@ void VROGeometrySubstrateMetal::readGeometryElements(const std::vector<std::shar
     }
 }
 
+// Metal requires attribute offsets and strides that are multiples of 4.
+static int getInterleavedSize(const std::shared_ptr<VROGeometrySource> &source) {
+    return (source->getComponentsPerVertex() * source->getBytesPerComponent() + 3) & ~3;
+}
+
 /*
  Interleave the sources into one buffer. Each attribute takes its own size, not the source
  stride: for interleaved data the stride is the whole vertex, and copying it per attribute
@@ -157,7 +162,7 @@ static id <MTLBuffer> newInterleavedBuffer(id <MTLDevice> device,
                 memcpy(interleaved.data() + (size_t)v * stride + offset, bytes + (size_t)v * sourceStride, size);
             }
         }
-        offset += size;
+        offset += getInterleavedSize(source);
     }
     id <MTLBuffer> buffer = [device newBufferWithBytes:interleaved.data()
                                                 length:interleaved.size()
@@ -179,10 +184,9 @@ static std::vector<uint64_t> getVersions(const std::vector<std::shared_ptr<VROGe
 static int getInterleavedStride(const std::vector<std::shared_ptr<VROGeometrySource>> &sources) {
     int stride = 0;
     for (const std::shared_ptr<VROGeometrySource> &source : sources) {
-        stride += source->getComponentsPerVertex() * source->getBytesPerComponent();
+        stride += getInterleavedSize(source);
     }
-    // Metal requires a stride that is a multiple of 4.
-    return (stride + 3) & ~3;
+    return stride;
 }
 
 static void setDefaultAttribute(MTLVertexDescriptor *descriptor, int attribute, MTLVertexFormat format, size_t offset) {
@@ -223,7 +227,7 @@ void VROGeometrySubstrateMetal::readGeometrySources(const std::vector<std::share
             descriptor.attributes[attribute].format      = parseVertexFormat(source);
             descriptor.attributes[attribute].offset      = offset;
             descriptor.attributes[attribute].bufferIndex = kVertexBufferIndex;
-            offset += source->getComponentsPerVertex() * source->getBytesPerComponent();
+            offset += getInterleavedSize(source);
         }
         descriptor.layouts[kVertexBufferIndex].stride       = stride;
         descriptor.layouts[kVertexBufferIndex].stepFunction = MTLVertexStepFunctionPerVertex;
@@ -522,7 +526,7 @@ void VROGeometrySubstrateMetal::drawMaterial(const VROGeometry &geometry,
     [encoder setRenderPipelineState:state];
     metal.applyRasterState(encoder, formats);
     bindVertexStage(geometry, element, transform, normalMatrix, context, encoder);
-    substrate->bindMaterialUniforms(opacity, geometry, encoder);
+    substrate->bindMaterialUniforms(opacity, geometry, *driver, encoder);
     bindTextures(substrate, encoder, driver);
 
     VROParticleUBOMetal *particles = dynamic_cast<VROParticleUBOMetal *>(geometry.getInstancedUBO().get());

@@ -347,9 +347,8 @@ MTLSamplerAddressMode toMetalAddressMode(VROWrapMode mode) {
         case VROWrapMode::Clamp:          return MTLSamplerAddressModeClampToEdge;
         case VROWrapMode::Repeat:         return MTLSamplerAddressModeRepeat;
         case VROWrapMode::Mirror:         return MTLSamplerAddressModeMirrorRepeat;
-        // GL's default border colour is transparent black, which ClampToZero
-        // gives on every Metal family (ClampToBorderColor is not on all iOS GPUs).
-        case VROWrapMode::ClampToBorder:  return MTLSamplerAddressModeClampToZero;
+        // The edge, as in VROTextureSubstrateOpenGL: OpenGL ES 3.0 has no border colour.
+        case VROWrapMode::ClampToBorder:  return MTLSamplerAddressModeClampToEdge;
     }
     return MTLSamplerAddressModeRepeat;
 }

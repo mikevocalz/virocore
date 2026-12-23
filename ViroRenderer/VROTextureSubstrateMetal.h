@@ -46,21 +46,11 @@ class VROTextureSubstrateMetal : public VROTextureSubstrate {
 public:
     
     /*
-     Create a texture substrate around an MTLTexture that somebody else owns, such as a
-     render target's attachment. The substrate does not retain it.
-     */
-    VROTextureSubstrateMetal(id <MTLTexture> texture) :
-        _texture(texture) {
-    
-        ALLOCATION_TRACKER_ADD(TextureSubstrates, 1);
-    }
-
-    /*
      Create a texture substrate that retains the given MTLTexture and the object its
      storage belongs to (the CVMetalTexture of a video frame), and releases both when
      destroyed.
      */
-    VROTextureSubstrateMetal(id <MTLTexture> texture, CFTypeRef backing);
+    VROTextureSubstrateMetal(id <MTLTexture> texture, CFTypeRef backing = nullptr);
     
     /*
      Create a texture from texel data: one image for a 2D texture, six for a cube map.

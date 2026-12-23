@@ -121,12 +121,14 @@ typedef struct {
 #define VRO_PBR_MAP_AO         8
 #define VRO_PBR_MAP_EMISSIVE   16
 
+// The structures that shader modifiers read and write, with the fields and types that the
+// GLSL shaders give them.
 typedef struct {
     simd_float3 position;
     simd_float3 normal;
     simd_float2 texcoord;
     simd_float4 color;
-    simd_float3 tangent;
+    simd_float4 tangent;
     simd_float4 bone_weights;
     simd_uint4  bone_indices;
 } VROShaderGeometry;
@@ -137,17 +139,20 @@ typedef struct {
 
 typedef struct {
     simd_float4 diffuse_color;
-    simd_float4 specular_color;
-    float shininess;
-    float roughness;
-    float metalness;
-    float ao;
-    simd_float3 normal;
-    simd_float3 view;
     simd_float2 diffuse_texcoord;
+    float       diffuse_intensity;
+    float       shininess;
+    simd_float3 specular_color;
     simd_float2 specular_texcoord;
-    float alpha;
+    float       roughness;
+    float       roughness_intensity;
+    float       metalness;
+    float       metalness_intensity;
+    float       ao;
+    float       alpha;
+    simd_float3 normal;
     simd_float3 position;
+    simd_float3 view;
 } VROSurface;
 
 typedef struct {

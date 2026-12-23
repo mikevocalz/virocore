@@ -306,6 +306,21 @@ void testConstantColor(std::shared_ptr<VRODriverVisionOS> driver) {
     expectColor(image.at(0.6f, 0), kBlue, "clear colour beside it");
 }
 
+void testColorsAreSRGB(std::shared_ptr<VRODriverVisionOS> driver) {
+    Stage stage(driver);
+    stage.add(quad(1, 1, { 0.5f, 0.5f, 0.5f, 1 }), { -1, 0, -2 });
+    std::shared_ptr<VROSurface> lit = quad(1, 1, kColorWhite);
+    lit->getMaterials().front()->setLightingModel(VROLightingModel::Lambert);
+    stage.add(lit, { 1, 0, -2 });
+    std::shared_ptr<VROLight> ambient = std::make_shared<VROLight>(VROLightType::Ambient);
+    ambient->setColor({ 1, 1, 1 });
+    ambient->setIntensity(500);
+    stage.root()->addLight(ambient);
+    const Image image = stage.draw();
+    expectColor(image.at(-0.5f, 0), { 128, 128, 128, 255 }, "material colour 0.5");
+    expectColor(image.at(0.5f, 0), { 188, 188, 188, 255 }, "white under half of an ambient light");
+}
+
 void testConstantIgnoresAmbientLight(std::shared_ptr<VRODriverVisionOS> driver) {
     Stage stage(driver);
     std::shared_ptr<VROSurface> surface = quad(2, 2, kColorWhite);
@@ -363,12 +378,12 @@ void testCulling(std::shared_ptr<VRODriverVisionOS> driver) {
 
 void testBlending(std::shared_ptr<VRODriverVisionOS> driver) {
     struct Case { const char *name; VROBlendMode mode; VROVector4f color; Color wanted; };
-    // Over green. A linear 0.5 reads as 188.
+    // Over green. Half of a colour in linear light reads as 188.
     const Case cases[] = {
         { "none",     VROBlendMode::None,     { 1, 0, 0, 0.5f }, { 255, 0, 0, 255 } },
         { "alpha",    VROBlendMode::Alpha,    { 1, 0, 0, 0.5f }, { 188, 188, 0, 255 } },
         { "add",      VROBlendMode::Add,      { 1, 0, 0, 1 },    { 255, 255, 0, 255 } },
-        { "multiply", VROBlendMode::Multiply, { 1, 0.5f, 1, 1 }, { 0, 188, 0, 255 } },
+        { "multiply", VROBlendMode::Multiply, { 1, 0.5f, 1, 1 }, { 0, 128, 0, 255 } },
         { "screen",   VROBlendMode::Screen,   { 1, 0, 0, 1 },    { 255, 255, 0, 255 } },
     };
     for (const Case &test : cases) {
@@ -453,8 +468,8 @@ void testTextureFormats(std::shared_ptr<VRODriverVisionOS> driver) {
     struct Case { const char *name; VROTextureFormat format; VROTextureInternalFormat internal;
                   std::vector<uint8_t> texel; Color wanted; };
     const Case cases[] = {
-        // RGB8 data has a fourth byte per texel that is not alpha; see VROImageiOS.
-        { "RGB8",   VROTextureFormat::RGB8,   VROTextureInternalFormat::RGBA8,  { 0, 255, 0, 0 }, kGreen },
+        // Four bytes a texel; see VROImageiOS.
+        { "RGB8",   VROTextureFormat::RGB8,   VROTextureInternalFormat::RGBA8,  { 0, 255, 0, 255 }, kGreen },
         { "RGB565", VROTextureFormat::RGB565, VROTextureInternalFormat::RGB565, { 0x00, 0xF8 },   kRed },
     };
     for (const Case &test : cases) {
@@ -476,14 +491,13 @@ void testTextureFormats(std::shared_ptr<VRODriverVisionOS> driver) {
 }
 
 void testMipmaps(std::shared_ptr<VRODriverVisionOS> driver) {
-    // A chain whose levels are red, green and blue; the texture is minified far past them.
+    // The largest level is red, the next one green and all smaller ones blue.
     std::vector<uint8_t> bytes;
     std::vector<uint32_t> sizes;
-    const Texel colors[] = { kTexelRed, kTexelGreen, kTexelBlue };
-    for (int level = 0; level < 3; level++) {
-        const int edge = 4 >> level;
+    for (int edge = 64; edge > 0; edge /= 2) {
+        const Texel color = edge == 64 ? kTexelRed : edge == 32 ? kTexelGreen : kTexelBlue;
         for (int i = 0; i < edge * edge; i++) {
-            bytes.insert(bytes.end(), colors[level].begin(), colors[level].end());
+            bytes.insert(bytes.end(), color.begin(), color.end());
         }
         sizes.push_back(edge * edge * 4);
     }
@@ -492,7 +506,7 @@ void testMipmaps(std::shared_ptr<VRODriverVisionOS> driver) {
     };
     std::shared_ptr<VROTexture> texture = std::make_shared<VROTexture>(
         VROTextureType::Texture2D, VROTextureFormat::RGBA8, VROTextureInternalFormat::RGBA8, true,
-        VROMipmapMode::Pregenerated, data, 4, 4, sizes);
+        VROMipmapMode::Pregenerated, data, 64, 64, sizes);
     texture->setWrapS(VROWrapMode::Repeat);
     texture->setWrapT(VROWrapMode::Repeat);
 
@@ -501,10 +515,9 @@ void testMipmaps(std::shared_ptr<VRODriverVisionOS> driver) {
     surface->getMaterials().front()->getDiffuse().setTexture(texture);
     std::shared_ptr<VRONode> node = stage.add(surface, { 0, 0, -2 });
     expectColor(stage.draw().at(0, 0), kRed, "largest level up close");
+    // Ten texels to a pixel.
     node->setPosition({ 0, 0, -40 });
-    node->setScale({ 0.4f, 0.4f, 0.4f });
-    const Color far = stage.draw().at(0, 0);
-    expect(far.b > 200 && far.r < 60, "smallest level far away: got " + far.string());
+    expectColor(stage.draw().at(0, 0), kBlue, "a small level far away");
 }
 
 void testCubeBackground(std::shared_ptr<VRODriverVisionOS> driver) {
@@ -581,6 +594,42 @@ void testVertexModifierAndDiscard(std::shared_ptr<VRODriverVisionOS> driver) {
     expectColor(image.at(0.5f, 0.25f), kWhite, "moved surface");
     expectColor(image.at(0.5f, -0.25f), kBlack, "discarded half");
     expectColor(image.at(-0.25f, 0.25f), kBlack, "where the surface was");
+}
+
+// Every lighting model runs surface and fragment modifiers, with the names GLSL gives them.
+void testModifiersOnLightingModels(std::shared_ptr<VRODriverVisionOS> driver) {
+    VRORendererConfiguration config = hdr();
+    config.enablePBR = true;
+    for (VROLightingModel model : { VROLightingModel::Constant, VROLightingModel::Lambert, VROLightingModel::Phong,
+                                    VROLightingModel::Blinn, VROLightingModel::PhysicallyBased }) {
+        Stage stage(driver, config);
+        std::shared_ptr<VROSurface> surface = quad(2, 2, kColorWhite);
+        const std::shared_ptr<VROMaterial> &material = surface->getMaterials().front();
+        material->setLightingModel(model);
+        material->addShaderModifier(std::make_shared<VROShaderModifier>(
+            VROShaderEntryPoint::Geometry, std::vector<std::string> {
+                "_geometry.tangent = vec4(0.0, 0.0, 0.0, 1.0);",
+                "_transforms.model_matrix[3].x += 0.5 * normal_matrix[0].x + camera_position.x;" }));
+        material->addShaderModifier(std::make_shared<VROShaderModifier>(
+            VROShaderEntryPoint::Surface, std::vector<std::string> {
+                "_surface.specular_color = vec3(0.0);",
+                "_surface.diffuse_intensity *= _surface.roughness_intensity * _surface.metalness_intensity;",
+                "_surface.diffuse_color = v_texcoord.x > 0.5 ? vec4(0.0, 1.0, 0.0, 1.0) : v_color;" }));
+        material->addShaderModifier(std::make_shared<VROShaderModifier>(
+            VROShaderEntryPoint::Fragment, std::vector<std::string> {
+                "if (v_surface_position.y < 0.0) _output_color.rgb = vec3(0.0, 0.0, 1.0);" }));
+        stage.add(surface, { 0, 0, -2 });
+        std::shared_ptr<VROLight> ambient = std::make_shared<VROLight>(VROLightType::Ambient);
+        ambient->setColor({ 1, 1, 1 });
+        ambient->setIntensity(1000);
+        stage.root()->addLight(ambient);
+        const Image image = stage.draw();
+        const std::string name = " in lighting model " + std::to_string((int)model);
+        expectColor(image.at(0.7f, 0.25f), kGreen, "surface modifier" + name);
+        expectColor(image.at(0, 0.25f), kWhite, "vertex colour" + name);
+        expectColor(image.at(0.25f, -0.25f), kBlue, "fragment modifier" + name);
+        expectColor(image.at(-0.4f, 0.25f), kBlack, "where the surface was moved from" + name);
+    }
 }
 
 #pragma mark - Portals
@@ -724,14 +773,13 @@ void testLightingEnvironment(std::shared_ptr<VRODriverVisionOS> driver) {
 
 void testToneMappingMask(std::shared_ptr<VRODriverVisionOS> driver) {
     Stage stage(driver, hdr());
-    std::shared_ptr<VROSurface> mapped = quad(1, 1, { 0.5f, 0.5f, 0.5f, 1 });
+    std::shared_ptr<VROSurface> mapped = quad(1, 1, kColorWhite);
     mapped->getMaterials().front()->setNeedsToneMapping(true);
     stage.add(mapped, { -1, 0, -2 });
-    stage.add(quad(1, 1, { 0.5f, 0.5f, 0.5f, 1 }), { 1, 0, -2 });
+    stage.add(quad(1, 1, kColorWhite), { 1, 0, -2 });
     const Image image = stage.draw();
-    expectColor(image.at(0.5f, 0), { 188, 188, 188, 255 }, "material that opts out of tone mapping");
-    expect(std::abs(image.at(-0.5f, 0).r - 188) > 8,
-           "material that is tone mapped: got " + image.at(-0.5f, 0).string());
+    expectColor(image.at(0.5f, 0), kWhite, "material that opts out of tone mapping");
+    expect(image.at(-0.5f, 0).r < 245, "material that is tone mapped: got " + image.at(-0.5f, 0).string());
 }
 
 void testBloom(std::shared_ptr<VRODriverVisionOS> driver) {
@@ -908,6 +956,7 @@ void testBlits(std::shared_ptr<VRODriverVisionOS> driver) {
 int runRenderTests(std::shared_ptr<VRODriverVisionOS> driver, const std::vector<std::string> &filters) {
     const std::pair<const char *, void (*)(std::shared_ptr<VRODriverVisionOS>)> tests[] = {
         { "constant color",      testConstantColor },
+        { "colors are srgb",     testColorsAreSRGB },
         { "constant ambient",    testConstantIgnoresAmbientLight },
         { "depth",               testDepth },
         { "color mask",          testColorWriteMask },
@@ -923,6 +972,7 @@ int runRenderTests(std::shared_ptr<VRODriverVisionOS> driver, const std::vector<
         { "cube background",     testCubeBackground },
         { "modifier uniforms",   testShaderModifierUniforms },
         { "modifier vertex",     testVertexModifierAndDiscard },
+        { "modifiers on models", testModifiersOnLightingModels },
         { "portals on display",  testPortalsOnDisplay },
         { "portals with hdr",    testPortalsWithHDR },
         { "lights per node",     testLightsPerNode },

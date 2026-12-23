@@ -143,9 +143,9 @@ struct VROLightingFragmentOut {
     float4 post_mask [[ color(3), function_constant(kVROHasPostProcessMask) ]];
 };
 
-// Builds the fragment output from the shaded colour. The mask attachments are alpha
-// blended along with the colour, which is what lets a tone-mapped transparent surface
-// over a non-tone-mapped background fade smoothly between the two.
+// Builds the fragment output from the shaded colour. The mask attachments are blended
+// along with the colour, so a transparent tone-mapped surface over one that is not fades
+// between the two. VROShaderFactory writes the same values for OpenGL.
 static VROLightingFragmentOut VROMakeLightingOut(float4 color,
                                                 constant VROMaterialUniforms &material) {
     VROLightingFragmentOut out;
@@ -160,19 +160,42 @@ static VROLightingFragmentOut VROMakeLightingOut(float4 color,
     }
     out.color = color;
     if (kVROHasToneMappingMask) {
-        out.tone_mask = float4(material.tone_mapping_mask);
+        out.tone_mask = float4(material.tone_mapping_mask * color.a);
     }
     if (kVROHasBloom) {
-        // A negative threshold means the material contributes no bloom. The bloom buffer
-        // is premultiplied, matching what VROGaussianBlurRenderPass expects.
+        // A negative threshold means the material contributes no bloom.
         const float luminance = dot(color.rgb, float3(0.2126, 0.7152, 0.0722));
         const bool contributes = material.bloom_threshold >= 0.0 && luminance > material.bloom_threshold;
-        out.bloom = contributes ? float4(color.rgb * color.a, color.a) : float4(0.0);
+        out.bloom = contributes ? color : float4(0.0);
     }
     if (kVROHasPostProcessMask) {
-        out.post_mask = float4(material.post_process_mask);
+        // Opaque, so that an object without the mask covers the mask of one behind it.
+        out.post_mask = float4(material.post_process_mask, 0.0, 0.0, 1.0);
     }
     return out;
+}
+
+static VROSurface VROMakeSurface(constant VROMaterialUniforms &material, float4 diffuse_color,
+                                 float3 specular_color, float3 normal, float2 texcoord,
+                                 float3 position, float3 camera_position) {
+    VROSurface surface;
+    surface.diffuse_color       = diffuse_color;
+    surface.diffuse_texcoord    = texcoord;
+    surface.diffuse_intensity   = material.diffuse_intensity;
+    surface.shininess           = material.shininess;
+    surface.specular_color      = specular_color;
+    surface.specular_texcoord   = texcoord;
+    // Clamped: a roughness of zero makes the GGX denominator collapse.
+    surface.roughness           = max(material.roughness, 0.06);
+    surface.roughness_intensity = material.roughness_intensity;
+    surface.metalness           = material.metalness;
+    surface.metalness_intensity = material.metalness_intensity;
+    surface.ao                  = material.ao;
+    surface.alpha               = material.alpha;
+    surface.normal              = normalize(normal);
+    surface.position            = position;
+    surface.view                = normalize(camera_position - position);
+    return surface;
 }
 
 // ── Shadow mapping ────────────────────────────────────────────────────────────
@@ -237,8 +260,6 @@ typedef struct {
     float3 camera_position;
 
     float4 material_color;
-    float  diffuse_intensity;
-    float  material_alpha;
     // Particle instancing: which instance this vertex belongs to, so the fragment
     // stage can index particle_colors. Flat — an instance index must not interpolate.
     uint   instance_id [[ flat ]];
@@ -261,7 +282,7 @@ vertex VROConstantLightingVertexOut constant_lighting_vertex(VRORendererAttribut
     VROShaderGeometry _geometry;
     _geometry.position = attributes.position;
     _geometry.normal = attributes.normal;
-    _geometry.tangent = attributes.tangent.xyz;
+    _geometry.tangent = attributes.tangent;
     _geometry.texcoord = attributes.texcoord;
     _geometry.color = attributes.color;
     _geometry.bone_weights = attributes.bone_weights;
@@ -275,10 +296,10 @@ vertex VROConstantLightingVertexOut constant_lighting_vertex(VRORendererAttribut
 #pragma geometry_modifier_body
 
     float3 v_position = (_transforms.model_matrix * float4(_geometry.position, 1.0)).xyz;
-    float4 in_position = float4(_geometry.position, 1.0);
-    
+
     VROShaderVertex _vertex;
-    _vertex.position = view.modelview_projection_matrix * in_position;
+    _vertex.position = _transforms.projection_matrix *
+                       (_transforms.view_matrix * float4(v_position, 1.0));
 
 #pragma vertex_modifier_body
 
@@ -287,8 +308,6 @@ vertex VROConstantLightingVertexOut constant_lighting_vertex(VRORendererAttribut
     out.texcoord = (material.texture_transform * float4(_geometry.texcoord, 0.0, 1.0)).xy;
     out.color = _geometry.color;
     out.material_color = material.diffuse_surface_color;
-    out.diffuse_intensity = material.diffuse_intensity;
-    out.material_alpha = material.alpha;
     out.surface_position = v_position;
     out.camera_position = view.camera_position;
 
@@ -296,8 +315,8 @@ vertex VROConstantLightingVertexOut constant_lighting_vertex(VRORendererAttribut
 }
 
 // Constant materials take no light, ambient included: constant_fsh.glsl is the reference.
-static float4 VROConstantColor(VROSurface surface, float diffuse_intensity) {
-    return float4(surface.diffuse_color.xyz * diffuse_intensity, surface.alpha * surface.diffuse_color.a);
+static float4 VROConstantColor(VROSurface surface) {
+    return float4(surface.diffuse_color.xyz * surface.diffuse_intensity, surface.alpha * surface.diffuse_color.a);
 }
 
 fragment VROLightingFragmentOut constant_lighting_fragment_c(VROConstantLightingVertexOut in [[ stage_in ]],
@@ -309,23 +328,14 @@ fragment VROLightingFragmentOut constant_lighting_fragment_c(VROConstantLighting
 #pragma surface_modifier_uniforms
 #pragma fragment_modifier_uniforms
 
-    VROSurface _surface;
-    _surface.diffuse_color = in.material_color * in.color;
-    _surface.specular_color = float4(0, 0, 0, 0);
-    _surface.shininess = material.shininess;
-    _surface.roughness = material.roughness;
-    _surface.metalness = material.metalness;
-    _surface.ao = material.ao;
-    _surface.normal = float3(0, 0, 1);
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.diffuse_texcoord = in.texcoord;
-    _surface.specular_texcoord = float2(0, 0);
-    _surface.alpha = in.material_alpha;
+    VROSurface _surface = VROMakeSurface(material, in.material_color * in.color,
+                                         float3(0.0),
+                                         float3(0, 0, 1), in.texcoord,
+                                         in.surface_position, in.camera_position);
     
 #pragma surface_modifier_body
 
-    float4 _output_color = VROConstantColor(_surface, in.diffuse_intensity);
+    float4 _output_color = VROConstantColor(_surface);
 
 #pragma fragment_modifier_body
 
@@ -345,19 +355,14 @@ fragment VROLightingFragmentOut constant_lighting_fragment_t(VROConstantLighting
 
     float4 diffuse_texture_color = texture.sample(texture_sampler, in.texcoord);
 
-    VROSurface _surface;
-    _surface.diffuse_color = in.material_color * in.color * diffuse_texture_color;
-    _surface.specular_color = float4(0, 0, 0, 0);
-    _surface.shininess = material.shininess;
-    _surface.normal = float3(0, 0, 1);
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.diffuse_texcoord = in.texcoord;
-    _surface.alpha = in.material_alpha;
+    VROSurface _surface = VROMakeSurface(material, in.material_color * in.color * diffuse_texture_color,
+                                         float3(0.0),
+                                         float3(0, 0, 1), in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
-    float4 _output_color = VROConstantColor(_surface, in.diffuse_intensity);
+    float4 _output_color = VROConstantColor(_surface);
 
 #pragma fragment_modifier_body
 
@@ -378,19 +383,14 @@ fragment VROLightingFragmentOut constant_lighting_fragment_q(VROConstantLighting
     float3 texcoord = float3(in.surface_position.x, in.surface_position.y, -in.surface_position.z);
     float4 texture_color = texture.sample(texture_sampler, texcoord);
 
-    VROSurface _surface;
-    _surface.diffuse_color = in.material_color * in.color * texture_color;
-    _surface.specular_color = float4(0, 0, 0, 0);
-    _surface.shininess = material.shininess;
-    _surface.normal = float3(0, 0, 1);
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.diffuse_texcoord = in.texcoord;
-    _surface.alpha = in.material_alpha;
+    VROSurface _surface = VROMakeSurface(material, in.material_color * in.color * texture_color,
+                                         float3(0.0),
+                                         float3(0, 0, 1), in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
-    float4 _output_color = VROConstantColor(_surface, in.diffuse_intensity);
+    float4 _output_color = VROConstantColor(_surface);
 
 #pragma fragment_modifier_body
 
@@ -412,8 +412,6 @@ typedef struct {
     
     float3 ambient_color;
     float4 material_color;
-    float  diffuse_intensity;
-    float  material_alpha;
     // Particle instancing: which instance this vertex belongs to, so the fragment
     // stage can index particle_colors. Flat — an instance index must not interpolate.
     uint   instance_id [[ flat ]];
@@ -436,7 +434,7 @@ vertex VROLambertLightingVertexOut lambert_lighting_vertex(VRORendererAttributes
     VROShaderGeometry _geometry;
     _geometry.position = attributes.position;
     _geometry.normal = attributes.normal;
-    _geometry.tangent = attributes.tangent.xyz;
+    _geometry.tangent = attributes.tangent;
     _geometry.texcoord = attributes.texcoord;
     _geometry.color = attributes.color;
     _geometry.bone_weights = attributes.bone_weights;
@@ -452,10 +450,10 @@ vertex VROLambertLightingVertexOut lambert_lighting_vertex(VRORendererAttributes
 #pragma geometry_modifier_body
 
     float3 v_position = (_transforms.model_matrix * float4(_geometry.position, 1.0)).xyz;
-    float4 in_position = float4(_geometry.position, 1.0);
-    
+
     VROShaderVertex _vertex;
-    _vertex.position = view.modelview_projection_matrix * in_position;
+    _vertex.position = _transforms.projection_matrix *
+                       (_transforms.view_matrix * float4(v_position, 1.0));
 
 #pragma vertex_modifier_body
     
@@ -470,8 +468,6 @@ vertex VROLambertLightingVertexOut lambert_lighting_vertex(VRORendererAttributes
     
     out.ambient_color = lighting.ambient_light_color;
     out.material_color = material.diffuse_surface_color;
-    out.diffuse_intensity = material.diffuse_intensity;
-    out.material_alpha = material.alpha;
     
     return out;
 }
@@ -518,19 +514,15 @@ fragment VROLightingFragmentOut lambert_lighting_fragment_c(VROLambertLightingVe
 #pragma surface_modifier_uniforms
 #pragma fragment_modifier_uniforms
 
-    VROSurface _surface;
-    _surface.diffuse_color = in.material_color;
-    _surface.specular_color = float4(0, 0, 0, 0);
-    _surface.shininess = 0;
-    _surface.normal = in.normal;
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.alpha = in.material_alpha * in.material_color.a;
+    VROSurface _surface = VROMakeSurface(material, in.material_color * in.color,
+                                         float3(0.0),
+                                         in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
     float3 ambient_light_color = in.ambient_color * _surface.diffuse_color.xyz;
-    float4 material_diffuse_color = _surface.diffuse_color * in.diffuse_intensity;
+    float4 material_diffuse_color = _surface.diffuse_color * _surface.diffuse_intensity;
     
     float3 diffuse_light_color = float3(0, 0, 0);
     for (int i = 0; i < lighting.num_lights; i++) {
@@ -541,7 +533,8 @@ fragment VROLightingFragmentOut lambert_lighting_fragment_c(VROLambertLightingVe
                                                       material_diffuse_color);
     }
     
-    float4 _output_color = float4(ambient_light_color + diffuse_light_color, _surface.alpha);
+    float4 _output_color = float4(ambient_light_color + diffuse_light_color + material.emissive_color,
+                                  _surface.alpha * _surface.diffuse_color.a);
 
 #pragma fragment_modifier_body
 
@@ -560,14 +553,10 @@ fragment VROLightingFragmentOut lambert_lighting_fragment_c_reflect(VROLambertLi
 #pragma surface_modifier_uniforms
 #pragma fragment_modifier_uniforms
 
-    VROSurface _surface;
-    _surface.diffuse_color = in.material_color;
-    _surface.specular_color = float4(0, 0, 0, 0);
-    _surface.shininess = material.shininess;
-    _surface.normal = in.normal;
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.alpha = in.material_alpha * in.material_color.a;
+    VROSurface _surface = VROMakeSurface(material, in.material_color * in.color,
+                                         float3(0.0),
+                                         in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
@@ -580,9 +569,10 @@ fragment VROLightingFragmentOut lambert_lighting_fragment_c_reflect(VROLambertLi
                                                       in.surface_position,
                                                       _surface.normal,
                                                       _surface.diffuse_color.xyz,
-                                                      in.diffuse_intensity);
+                                                      _surface.diffuse_intensity);
     }
-    float4 lighting_color = float4(in.ambient_color * _surface.diffuse_color.xyz + diffuse_light_color, _surface.alpha);
+    float4 lighting_color = float4(in.ambient_color * _surface.diffuse_color.xyz + diffuse_light_color +
+                                   material.emissive_color, _surface.alpha * _surface.diffuse_color.a);
     
     float4 _output_color = float4(lighting_color.xyz + reflective_color.xyz, lighting_color.a);
 
@@ -605,19 +595,15 @@ fragment VROLightingFragmentOut lambert_lighting_fragment_t(VROLambertLightingVe
 
     float4 diffuse_texture_color = texture.sample(texture_sampler, in.texcoord);
 
-    VROSurface _surface;
-    _surface.diffuse_color = diffuse_texture_color * in.material_color;
-    _surface.specular_color = float4(0, 0, 0, 0);
-    _surface.shininess = 0;
-    _surface.normal = in.normal;
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.alpha = in.material_alpha * diffuse_texture_color.a * in.material_color.a;
+    VROSurface _surface = VROMakeSurface(material, diffuse_texture_color * in.material_color * in.color,
+                                         float3(0.0),
+                                         in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
     float3 ambient_light_color = in.ambient_color * _surface.diffuse_color.xyz;
-    float4 material_diffuse_color = _surface.diffuse_color * in.diffuse_intensity;
+    float4 material_diffuse_color = _surface.diffuse_color * _surface.diffuse_intensity;
     
     float3 diffuse_light_color = float3(0, 0, 0);
     for (int i = 0; i < lighting.num_lights; i++) {
@@ -628,7 +614,8 @@ fragment VROLightingFragmentOut lambert_lighting_fragment_t(VROLambertLightingVe
                                                       material_diffuse_color);
     }
     
-    float4 _output_color = float4(ambient_light_color + diffuse_light_color, _surface.alpha);
+    float4 _output_color = float4(ambient_light_color + diffuse_light_color + material.emissive_color,
+                                  _surface.alpha * _surface.diffuse_color.a);
 
 #pragma fragment_modifier_body
 
@@ -651,14 +638,10 @@ fragment VROLightingFragmentOut lambert_lighting_fragment_t_reflect(VROLambertLi
 
     float4 diffuse_texture_color = texture.sample(texture_sampler, in.texcoord);
 
-    VROSurface _surface;
-    _surface.diffuse_color = diffuse_texture_color * in.material_color;
-    _surface.specular_color = float4(0, 0, 0, 0);
-    _surface.shininess = material.shininess;
-    _surface.normal = in.normal;
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.alpha = in.material_alpha * diffuse_texture_color.a * in.material_color.a;
+    VROSurface _surface = VROMakeSurface(material, diffuse_texture_color * in.material_color * in.color,
+                                         float3(0.0),
+                                         in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
@@ -671,9 +654,10 @@ fragment VROLightingFragmentOut lambert_lighting_fragment_t_reflect(VROLambertLi
                                                       in.surface_position,
                                                       _surface.normal,
                                                       _surface.diffuse_color.xyz,
-                                                      in.diffuse_intensity);
+                                                      _surface.diffuse_intensity);
     }
-    float4 lighting_color = float4(in.ambient_color * _surface.diffuse_color.xyz + diffuse_light_color, _surface.alpha);
+    float4 lighting_color = float4(in.ambient_color * _surface.diffuse_color.xyz + diffuse_light_color +
+                                   material.emissive_color, _surface.alpha * _surface.diffuse_color.a);
     
     float4 _output_color = float4(lighting_color.xyz + reflective_color.xyz, lighting_color.a);
 
@@ -698,8 +682,6 @@ typedef struct {
     float3 ambient_color;
     float4 material_color;
     float  material_shininess;
-    float  diffuse_intensity;
-    float  material_alpha;
     // Particle instancing: which instance this vertex belongs to, so the fragment
     // stage can index particle_colors. Flat — an instance index must not interpolate.
     uint   instance_id [[ flat ]];
@@ -722,7 +704,7 @@ vertex VROPhongLightingVertexOut phong_lighting_vertex(VRORendererAttributes att
     VROShaderGeometry _geometry;
     _geometry.position = attributes.position;
     _geometry.normal = attributes.normal;
-    _geometry.tangent = attributes.tangent.xyz;
+    _geometry.tangent = attributes.tangent;
     _geometry.texcoord = attributes.texcoord;
     _geometry.color = attributes.color;
     _geometry.bone_weights = attributes.bone_weights;
@@ -738,10 +720,10 @@ vertex VROPhongLightingVertexOut phong_lighting_vertex(VRORendererAttributes att
 #pragma geometry_modifier_body
 
     float3 v_position = (_transforms.model_matrix * float4(_geometry.position, 1.0)).xyz;
-    float4 in_position = float4(_geometry.position, 1.0);
-    
+
     VROShaderVertex _vertex;
-    _vertex.position = view.modelview_projection_matrix * in_position;
+    _vertex.position = _transforms.projection_matrix *
+                       (_transforms.view_matrix * float4(v_position, 1.0));
 
 #pragma vertex_modifier_body
     
@@ -757,8 +739,6 @@ vertex VROPhongLightingVertexOut phong_lighting_vertex(VRORendererAttributes att
     out.ambient_color = lighting.ambient_light_color;
     out.material_color = material.diffuse_surface_color;
     out.material_shininess = material.shininess;
-    out.diffuse_intensity = material.diffuse_intensity;
-    out.material_alpha = material.alpha;
     
     return out;
 }
@@ -768,14 +748,14 @@ float3 apply_light_phong(constant VROLightUniforms &light,
                          float3 surface_normal,
                          float3 surface_to_camera,
                          float4 material_diffuse_color,
-                         float4 material_specular_color,
+                         float3 material_specular_color,
                          float  material_shininess);
 float3 apply_light_phong(constant VROLightUniforms &light,
                          float3 surface_pos,
                          float3 surface_normal,
                          float3 surface_to_camera,
                          float4 material_diffuse_color,
-                         float4 material_specular_color,
+                         float3 material_specular_color,
                          float  material_shininess) {
 
     thread float3 surface_to_light;
@@ -791,7 +771,7 @@ float3 apply_light_phong(constant VROLightUniforms &light,
                              material_shininess);
     }
 
-    float3 specular = specular_coeff * material_specular_color.rgb * light.color;
+    float3 specular = specular_coeff * material_specular_color * light.color;
     return attenuation * (diffuse + specular);
 }
 
@@ -800,14 +780,14 @@ float3 apply_light_phong(constant VROLightUniforms &light,
                          float3 surface_normal,
                          float3 surface_to_camera,
                          float3 material_diffuse_color,
-                         float4 material_specular_color,
+                         float3 material_specular_color,
                          float  material_shininess);
 float3 apply_light_phong(constant VROLightUniforms &light,
                          float3 surface_pos,
                          float3 surface_normal,
                          float3 surface_to_camera,
                          float3 material_diffuse_color,
-                         float4 material_specular_color,
+                         float3 material_specular_color,
                          float  material_shininess) {
     thread float3 surface_to_light;
     float attenuation = compute_attenuation(light, surface_pos, &surface_to_light);
@@ -819,7 +799,7 @@ float3 apply_light_phong(constant VROLightUniforms &light,
                                           reflect(surface_to_light, -surface_normal))),
                              material_shininess);
     }
-    float3 specular = specular_coeff * material_specular_color.rgb * light.color;
+    float3 specular = specular_coeff * material_specular_color * light.color;
     return attenuation * (diffuse + specular);
 }
 
@@ -835,19 +815,15 @@ fragment VROLightingFragmentOut phong_lighting_fragment_c(VROPhongLightingVertex
 #pragma surface_modifier_uniforms
 #pragma fragment_modifier_uniforms
 
-    VROSurface _surface;
-    _surface.diffuse_color = in.material_color;
-    _surface.specular_color = specular_texture.sample(specular_texture_sampler, in.texcoord);
-    _surface.shininess = material.shininess;
-    _surface.normal = in.normal;
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.alpha = in.material_alpha * in.material_color.a;
+    VROSurface _surface = VROMakeSurface(material, in.material_color * in.color,
+                                         specular_texture.sample(specular_texture_sampler, in.texcoord).rgb,
+                                         in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
     float3 ambient_light_color = in.ambient_color * _surface.diffuse_color.xyz;
-    float4 material_diffuse_color = _surface.diffuse_color * in.diffuse_intensity;
+    float4 material_diffuse_color = _surface.diffuse_color * _surface.diffuse_intensity;
     float3 surface_to_camera = normalize(in.camera_position - in.surface_position);
     
     float3 diffuse_light_color = float3(0, 0, 0);
@@ -862,7 +838,8 @@ fragment VROLightingFragmentOut phong_lighting_fragment_c(VROPhongLightingVertex
                                                     _surface.shininess);
     }
     
-    float4 _output_color = float4(ambient_light_color + diffuse_light_color, _surface.alpha);
+    float4 _output_color = float4(ambient_light_color + diffuse_light_color + material.emissive_color,
+                                  _surface.alpha * _surface.diffuse_color.a);
 
 #pragma fragment_modifier_body
 
@@ -883,14 +860,10 @@ fragment VROLightingFragmentOut phong_lighting_fragment_c_reflect(VROPhongLighti
 #pragma surface_modifier_uniforms
 #pragma fragment_modifier_uniforms
 
-    VROSurface _surface;
-    _surface.diffuse_color = in.material_color;
-    _surface.specular_color = specular_texture.sample(specular_texture_sampler, in.texcoord);
-    _surface.shininess = material.shininess;
-    _surface.normal = in.normal;
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.alpha = in.material_alpha * in.material_color.a;
+    VROSurface _surface = VROMakeSurface(material, in.material_color * in.color,
+                                         specular_texture.sample(specular_texture_sampler, in.texcoord).rgb,
+                                         in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
@@ -908,7 +881,8 @@ fragment VROLightingFragmentOut phong_lighting_fragment_c_reflect(VROPhongLighti
                                                     _surface.specular_color,
                                                     _surface.shininess);
     }
-    float4 lighting_color = float4(in.ambient_color * _surface.diffuse_color.xyz + diffuse_light_color, _surface.alpha);
+    float4 lighting_color = float4(in.ambient_color * _surface.diffuse_color.xyz + diffuse_light_color +
+                                   material.emissive_color, _surface.alpha * _surface.diffuse_color.a);
     
     float4 _output_color = float4(lighting_color.xyz + reflective_color.xyz, lighting_color.a);
 
@@ -933,19 +907,15 @@ fragment VROLightingFragmentOut phong_lighting_fragment_t(VROPhongLightingVertex
 
     float4 diffuse_texture_color = diffuse_texture.sample(diffuse_texture_sampler, in.texcoord);
 
-    VROSurface _surface;
-    _surface.diffuse_color = diffuse_texture_color * in.material_color;
-    _surface.specular_color = specular_texture.sample(specular_texture_sampler, in.texcoord);
-    _surface.shininess = material.shininess;
-    _surface.normal = in.normal;
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.alpha = in.material_alpha * diffuse_texture_color.a * in.material_color.a;
+    VROSurface _surface = VROMakeSurface(material, diffuse_texture_color * in.material_color * in.color,
+                                         specular_texture.sample(specular_texture_sampler, in.texcoord).rgb,
+                                         in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
     float3 ambient_light_color = in.ambient_color * _surface.diffuse_color.xyz;
-    float4 material_diffuse_color = _surface.diffuse_color * in.diffuse_intensity;
+    float4 material_diffuse_color = _surface.diffuse_color * _surface.diffuse_intensity;
     float3 surface_to_camera = normalize(in.camera_position - in.surface_position);
     
     float3 diffuse_light_color = float3(0, 0, 0);
@@ -960,7 +930,8 @@ fragment VROLightingFragmentOut phong_lighting_fragment_t(VROPhongLightingVertex
                                                     _surface.shininess);
     }
     
-    float4 _output_color = float4(ambient_light_color + diffuse_light_color, _surface.alpha);
+    float4 _output_color = float4(ambient_light_color + diffuse_light_color + material.emissive_color,
+                                  _surface.alpha * _surface.diffuse_color.a);
 
 #pragma fragment_modifier_body
 
@@ -985,14 +956,10 @@ fragment VROLightingFragmentOut phong_lighting_fragment_t_reflect(VROPhongLighti
 
     float4 diffuse_texture_color = diffuse_texture.sample(diffuse_texture_sampler, in.texcoord);
 
-    VROSurface _surface;
-    _surface.diffuse_color = diffuse_texture_color * in.material_color;
-    _surface.specular_color = specular_texture.sample(specular_texture_sampler, in.texcoord);
-    _surface.shininess = material.shininess;
-    _surface.normal = in.normal;
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.alpha = in.material_alpha * diffuse_texture_color.a * in.material_color.a;
+    VROSurface _surface = VROMakeSurface(material, diffuse_texture_color * in.material_color * in.color,
+                                         specular_texture.sample(specular_texture_sampler, in.texcoord).rgb,
+                                         in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
@@ -1010,7 +977,8 @@ fragment VROLightingFragmentOut phong_lighting_fragment_t_reflect(VROPhongLighti
                                                     _surface.specular_color,
                                                     _surface.shininess);
     }
-    float4 lighting_color = float4(in.ambient_color * _surface.diffuse_color.xyz + diffuse_light_color, _surface.alpha);
+    float4 lighting_color = float4(in.ambient_color * _surface.diffuse_color.xyz + diffuse_light_color +
+                                   material.emissive_color, _surface.alpha * _surface.diffuse_color.a);
     
     float4 _output_color = float4(lighting_color.xyz + reflective_color.xyz, lighting_color.a);
 
@@ -1035,8 +1003,6 @@ typedef struct {
     float3 ambient_color;
     float4 material_color;
     float  material_shininess;
-    float  diffuse_intensity;
-    float  material_alpha;
     // Particle instancing: which instance this vertex belongs to, so the fragment
     // stage can index particle_colors. Flat — an instance index must not interpolate.
     uint   instance_id [[ flat ]];
@@ -1059,7 +1025,7 @@ vertex VROBlinnLightingVertexOut blinn_lighting_vertex(VRORendererAttributes att
     VROShaderGeometry _geometry;
     _geometry.position = attributes.position;
     _geometry.normal = attributes.normal;
-    _geometry.tangent = attributes.tangent.xyz;
+    _geometry.tangent = attributes.tangent;
     _geometry.texcoord = attributes.texcoord;
     _geometry.color = attributes.color;
     _geometry.bone_weights = attributes.bone_weights;
@@ -1075,10 +1041,10 @@ vertex VROBlinnLightingVertexOut blinn_lighting_vertex(VRORendererAttributes att
 #pragma geometry_modifier_body
 
     float3 v_position = (_transforms.model_matrix * float4(_geometry.position, 1.0)).xyz;
-    float4 in_position = float4(_geometry.position, 1.0);
-    
+
     VROShaderVertex _vertex;
-    _vertex.position = view.modelview_projection_matrix * in_position;
+    _vertex.position = _transforms.projection_matrix *
+                       (_transforms.view_matrix * float4(v_position, 1.0));
 
 #pragma vertex_modifier_body
     
@@ -1094,8 +1060,6 @@ vertex VROBlinnLightingVertexOut blinn_lighting_vertex(VRORendererAttributes att
     out.ambient_color = lighting.ambient_light_color;
     out.material_color = material.diffuse_surface_color;
     out.material_shininess = material.shininess;
-    out.diffuse_intensity = material.diffuse_intensity;
-    out.material_alpha = material.alpha;
     
     return out;
 }
@@ -1105,14 +1069,14 @@ float3 apply_light_blinn(constant VROLightUniforms &light,
                          float3 surface_normal,
                          float3 surface_to_camera,
                          float4 material_diffuse_color,
-                         float4 material_specular_color,
+                         float3 material_specular_color,
                          float  material_shininess);
 float3 apply_light_blinn(constant VROLightUniforms &light,
                          float3 surface_pos,
                          float3 surface_normal,
                          float3 surface_to_camera,
                          float4 material_diffuse_color,
-                         float4 material_specular_color,
+                         float3 material_specular_color,
                          float  material_shininess) {
 
     thread float3 surface_to_light;
@@ -1128,7 +1092,7 @@ float3 apply_light_blinn(constant VROLightUniforms &light,
                              material_shininess);
     }
 
-    float3 specular = specular_coeff * material_specular_color.rgb * light.color;
+    float3 specular = specular_coeff * material_specular_color * light.color;
     return attenuation * (diffuse + specular);
 }
 
@@ -1137,14 +1101,14 @@ float3 apply_light_blinn(constant VROLightUniforms &light,
                          float3 surface_normal,
                          float3 surface_to_camera,
                          float3 material_diffuse_color,
-                         float4 material_specular_color,
+                         float3 material_specular_color,
                          float  material_shininess);
 float3 apply_light_blinn(constant VROLightUniforms &light,
                          float3 surface_pos,
                          float3 surface_normal,
                          float3 surface_to_camera,
                          float3 material_diffuse_color,
-                         float4 material_specular_color,
+                         float3 material_specular_color,
                          float  material_shininess) {
     thread float3 surface_to_light;
     float attenuation = compute_attenuation(light, surface_pos, &surface_to_light);
@@ -1156,7 +1120,7 @@ float3 apply_light_blinn(constant VROLightUniforms &light,
                                           -surface_normal)),
                              material_shininess);
     }
-    float3 specular = specular_coeff * material_specular_color.rgb * light.color;
+    float3 specular = specular_coeff * material_specular_color * light.color;
     return attenuation * (diffuse + specular);
 }
 
@@ -1172,19 +1136,15 @@ fragment VROLightingFragmentOut blinn_lighting_fragment_c(VROBlinnLightingVertex
 #pragma surface_modifier_uniforms
 #pragma fragment_modifier_uniforms
 
-    VROSurface _surface;
-    _surface.diffuse_color = in.material_color;
-    _surface.specular_color = specular_texture.sample(specular_texture_sampler, in.texcoord);
-    _surface.shininess = material.shininess;
-    _surface.normal = in.normal;
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.alpha = in.material_alpha * in.material_color.a;
+    VROSurface _surface = VROMakeSurface(material, in.material_color * in.color,
+                                         specular_texture.sample(specular_texture_sampler, in.texcoord).rgb,
+                                         in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
     float3 ambient_light_color = in.ambient_color * _surface.diffuse_color.xyz;
-    float4 material_diffuse_color = _surface.diffuse_color * in.diffuse_intensity;
+    float4 material_diffuse_color = _surface.diffuse_color * _surface.diffuse_intensity;
     float3 surface_to_camera = normalize(in.camera_position - in.surface_position);
     
     float3 diffuse_light_color = float3(0, 0, 0);
@@ -1199,7 +1159,8 @@ fragment VROLightingFragmentOut blinn_lighting_fragment_c(VROBlinnLightingVertex
                                                     _surface.shininess);
     }
     
-    float4 _output_color = float4(ambient_light_color + diffuse_light_color, _surface.alpha);
+    float4 _output_color = float4(ambient_light_color + diffuse_light_color + material.emissive_color,
+                                  _surface.alpha * _surface.diffuse_color.a);
 
 #pragma fragment_modifier_body
 
@@ -1220,14 +1181,10 @@ fragment VROLightingFragmentOut blinn_lighting_fragment_c_reflect(VROBlinnLighti
 #pragma surface_modifier_uniforms
 #pragma fragment_modifier_uniforms
 
-    VROSurface _surface;
-    _surface.diffuse_color = in.material_color;
-    _surface.specular_color = specular_texture.sample(specular_texture_sampler, in.texcoord);
-    _surface.shininess = material.shininess;
-    _surface.normal = in.normal;
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.alpha = in.material_alpha * in.material_color.a;
+    VROSurface _surface = VROMakeSurface(material, in.material_color * in.color,
+                                         specular_texture.sample(specular_texture_sampler, in.texcoord).rgb,
+                                         in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
@@ -1245,7 +1202,8 @@ fragment VROLightingFragmentOut blinn_lighting_fragment_c_reflect(VROBlinnLighti
                                                     _surface.specular_color,
                                                     _surface.shininess);
     }
-    float4 lighting_color = float4(in.ambient_color * _surface.diffuse_color.xyz + diffuse_light_color, _surface.alpha);
+    float4 lighting_color = float4(in.ambient_color * _surface.diffuse_color.xyz + diffuse_light_color +
+                                   material.emissive_color, _surface.alpha * _surface.diffuse_color.a);
     
     float4 _output_color = float4(lighting_color.xyz + reflective_color.xyz, lighting_color.a);
 
@@ -1270,19 +1228,15 @@ fragment VROLightingFragmentOut blinn_lighting_fragment_t(VROBlinnLightingVertex
 
     float4 diffuse_texture_color = diffuse_texture.sample(diffuse_texture_sampler, in.texcoord);
 
-    VROSurface _surface;
-    _surface.diffuse_color = diffuse_texture_color * in.material_color;
-    _surface.specular_color = specular_texture.sample(specular_texture_sampler, in.texcoord);
-    _surface.shininess = material.shininess;
-    _surface.normal = in.normal;
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.alpha = in.material_alpha * diffuse_texture_color.a * in.material_color.a;
+    VROSurface _surface = VROMakeSurface(material, diffuse_texture_color * in.material_color * in.color,
+                                         specular_texture.sample(specular_texture_sampler, in.texcoord).rgb,
+                                         in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
     float3 ambient_light_color = in.ambient_color * _surface.diffuse_color.xyz;
-    float4 material_diffuse_color = _surface.diffuse_color * in.diffuse_intensity;
+    float4 material_diffuse_color = _surface.diffuse_color * _surface.diffuse_intensity;
     float3 surface_to_camera = normalize(in.camera_position - in.surface_position);
     
     float3 diffuse_light_color = float3(0, 0, 0);
@@ -1297,7 +1251,8 @@ fragment VROLightingFragmentOut blinn_lighting_fragment_t(VROBlinnLightingVertex
                                                     _surface.shininess);
     }
     
-    float4 _output_color = float4(ambient_light_color + diffuse_light_color, _surface.alpha);
+    float4 _output_color = float4(ambient_light_color + diffuse_light_color + material.emissive_color,
+                                  _surface.alpha * _surface.diffuse_color.a);
 
 #pragma fragment_modifier_body
 
@@ -1322,14 +1277,10 @@ fragment VROLightingFragmentOut blinn_lighting_fragment_t_reflect(VROBlinnLighti
 
     float4 diffuse_texture_color = diffuse_texture.sample(diffuse_texture_sampler, in.texcoord);
 
-    VROSurface _surface;
-    _surface.diffuse_color = diffuse_texture_color * in.material_color;
-    _surface.specular_color = specular_texture.sample(specular_texture_sampler, in.texcoord);
-    _surface.shininess = material.shininess;
-    _surface.normal = in.normal;
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.alpha = in.material_alpha * diffuse_texture_color.a * in.material_color.a;
+    VROSurface _surface = VROMakeSurface(material, diffuse_texture_color * in.material_color * in.color,
+                                         specular_texture.sample(specular_texture_sampler, in.texcoord).rgb,
+                                         in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
 
 #pragma surface_modifier_body
 
@@ -1347,7 +1298,8 @@ fragment VROLightingFragmentOut blinn_lighting_fragment_t_reflect(VROBlinnLighti
                                                     _surface.specular_color,
                                                     _surface.shininess);
     }
-    float4 lighting_color = float4(in.ambient_color * _surface.diffuse_color.xyz + diffuse_light_color, _surface.alpha);
+    float4 lighting_color = float4(in.ambient_color * _surface.diffuse_color.xyz + diffuse_light_color +
+                                   material.emissive_color, _surface.alpha * _surface.diffuse_color.a);
     
     float4 _output_color = float4(lighting_color.xyz + reflective_color.xyz, lighting_color.a);
 
@@ -1382,10 +1334,8 @@ typedef struct {
 // OpenGL path assembles from pbr_fsh.glsl, written out directly here because Metal has no
 // runtime shader assembly.
 //
-// Image-based lighting is not wired up yet: with no irradiance or prefiltered environment
-// map the ambient term falls back to the scene's ambient colour, which is why a PBR
-// material still needs an analytic light to be visible. That is the remaining gap versus
-// the OpenGL path, not a difference in the direct-lighting maths.
+// With no lighting environment the ambient term falls back to the scene's ambient colour, so
+// a PBR material needs an analytic light to be visible.
 
 constant float kVROPi = 3.14159265359;
 
@@ -1502,7 +1452,7 @@ vertex VROPBRLightingVertexOut pbr_lighting_vertex(VRORendererAttributes attribu
     VROShaderGeometry _geometry;
     _geometry.position = attributes.position;
     _geometry.normal = attributes.normal;
-    _geometry.tangent = attributes.tangent.xyz;
+    _geometry.tangent = attributes.tangent;
     _geometry.texcoord = attributes.texcoord;
     _geometry.color = attributes.color;
     _geometry.bone_weights = attributes.bone_weights;
@@ -1520,7 +1470,8 @@ vertex VROPBRLightingVertexOut pbr_lighting_vertex(VRORendererAttributes attribu
     const float3 v_position = (_transforms.model_matrix * float4(_geometry.position, 1.0)).xyz;
 
     VROShaderVertex _vertex;
-    _vertex.position = view.modelview_projection_matrix * float4(_geometry.position, 1.0);
+    _vertex.position = _transforms.projection_matrix *
+                       (_transforms.view_matrix * float4(v_position, 1.0));
 
 #pragma vertex_modifier_body
 
@@ -1537,41 +1488,15 @@ vertex VROPBRLightingVertexOut pbr_lighting_vertex(VRORendererAttributes attribu
     return out;
 }
 
-// Shared body: `albedo` already carries the material colour (from a uniform or a texture).
-static float4 vro_pbr_shade(VROPBRLightingVertexOut in,
-                            float4 albedo,
-                            float3 normal,
-                            float metalness,
-                            float roughness,
-                            float ao,
+// The colour of a surface with the environment and lights of the scene.
+static float4 vro_pbr_shade(VROSurface _surface,
+                            float3 ambient_color,
                             float3 emissive,
-                            constant VROMaterialUniforms &material,
                             constant VROSceneLightingUniforms &lighting,
                             depth2d_array<float> shadow_map,
                             texturecube<float> irradiance_map,
                             texturecube<float> prefiltered_map,
                             texture2d<float> brdf_map) {
-    VROSurface _surface;
-    _surface.diffuse_color = albedo;
-    _surface.diffuse_texcoord = in.texcoord;
-    _surface.specular_color = float4(0.0);
-    _surface.specular_texcoord = in.texcoord;
-    _surface.shininess = material.shininess;
-    // Clamped: a roughness of zero makes the GGX denominator collapse.
-    _surface.roughness = max(roughness, 0.06);
-    _surface.metalness = metalness;
-    _surface.ao = ao;
-    _surface.alpha = material.alpha;
-    _surface.normal = normalize(normal);
-    _surface.position = in.surface_position;
-    _surface.view = normalize(in.camera_position - in.surface_position);
-
-    // Shader modifiers are not injected on the PBR path yet. The surface/fragment
-    // modifier directives cannot live in this helper — it has no access to the injected
-    // uniforms or to _custom — and putting them here made every material that carries a
-    // modifier fail the runtime library compile, which takes the whole scene down with it.
-    // Supporting them means inlining this shading into each entry point.
-
     const float3 N = normalize(_surface.normal);
     const float3 V = _surface.view;
     const float3 base_color = _surface.diffuse_color.rgb;
@@ -1628,7 +1553,7 @@ static float4 vro_pbr_shade(VROPBRLightingVertexOut in,
     } else {
         // A metal has no diffuse response, and without an environment map nothing to
         // reflect: only the diffusing share of the surface takes the flat ambient.
-        ambient = in.ambient_color * base_color * (1.0 - _surface.metalness) * _surface.ao;
+        ambient = ambient_color * base_color * (1.0 - _surface.metalness) * _surface.ao;
     }
 
     return float4(ambient + radiance_out + emissive, _surface.alpha * _surface.diffuse_color.a);
@@ -1643,10 +1568,21 @@ fragment VROLightingFragmentOut pbr_lighting_fragment_c(VROPBRLightingVertexOut 
                                              texturecube<float> irradiance_map [[ texture(5) ]],
                                              texturecube<float> prefiltered_map [[ texture(6) ]],
                                              texture2d<float> brdf_map [[ texture(7) ]]) {
-    const float4 color = vro_pbr_shade(in, material.diffuse_surface_color, in.normal, material.metalness,
-                                      material.roughness, material.ao, material.emissive_color, material, lighting, shadow_map,
-                                      irradiance_map, prefiltered_map, brdf_map);
-    return VROMakeLightingOut(color, material);
+#pragma surface_modifier_uniforms
+#pragma fragment_modifier_uniforms
+
+    VROSurface _surface = VROMakeSurface(material, material.diffuse_surface_color * in.color,
+                                         float3(0.0), in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
+
+#pragma surface_modifier_body
+
+    float4 _output_color = vro_pbr_shade(_surface, in.ambient_color, material.emissive_color, lighting, shadow_map,
+                                         irradiance_map, prefiltered_map, brdf_map);
+
+#pragma fragment_modifier_body
+
+    return VROMakeLightingOut(_output_color, material);
 }
 
 fragment VROLightingFragmentOut pbr_lighting_fragment_t(VROPBRLightingVertexOut in [[ stage_in ]],
@@ -1660,11 +1596,23 @@ fragment VROLightingFragmentOut pbr_lighting_fragment_t(VROPBRLightingVertexOut 
                                              texturecube<float> irradiance_map [[ texture(5) ]],
                                              texturecube<float> prefiltered_map [[ texture(6) ]],
                                              texture2d<float> brdf_map [[ texture(7) ]]) {
-    const float4 albedo = diffuse_texture.sample(diffuse_texture_sampler, in.texcoord) * material.diffuse_surface_color;
-    const float4 color = vro_pbr_shade(in, albedo, in.normal, material.metalness, material.roughness,
-                                      material.ao, material.emissive_color, material, lighting, shadow_map,
-                                      irradiance_map, prefiltered_map, brdf_map);
-    return VROMakeLightingOut(color, material);
+#pragma surface_modifier_uniforms
+#pragma fragment_modifier_uniforms
+
+    const float4 albedo = diffuse_texture.sample(diffuse_texture_sampler, in.texcoord) *
+                          material.diffuse_surface_color * in.color;
+    VROSurface _surface = VROMakeSurface(material, albedo,
+                                         float3(0.0), in.normal, in.texcoord,
+                                         in.surface_position, in.camera_position);
+
+#pragma surface_modifier_body
+
+    float4 _output_color = vro_pbr_shade(_surface, in.ambient_color, material.emissive_color, lighting, shadow_map,
+                                         irradiance_map, prefiltered_map, brdf_map);
+
+#pragma fragment_modifier_body
+
+    return VROMakeLightingOut(_output_color, material);
 }
 
 // Tangent frame from screen-space derivatives (no tangent attribute needed): T and B
@@ -1706,8 +1654,11 @@ fragment VROLightingFragmentOut pbr_lighting_fragment_maps(VROPBRLightingVertexO
                                              texturecube<float> irradiance_map [[ texture(5) ]],
                                              texturecube<float> prefiltered_map [[ texture(6) ]],
                                              texture2d<float> brdf_map [[ texture(7) ]]) {
+#pragma surface_modifier_uniforms
+#pragma fragment_modifier_uniforms
+
     const int maps = material.pbr_maps;
-    float4 albedo = material.diffuse_surface_color;
+    float4 albedo = material.diffuse_surface_color * in.color;
     if (maps & VRO_PBR_MAP_BASE) {
         albedo *= diffuse_texture.sample(diffuse_texture_sampler, in.texcoord);
     }
@@ -1734,9 +1685,21 @@ fragment VROLightingFragmentOut pbr_lighting_fragment_maps(VROPBRLightingVertexO
         const float2 uv = (material.emissive_texture_transform * float4(in.raw_texcoord, 0.0, 1.0)).xy;
         emissive *= emissive_map.sample(emissive_map_sampler, uv).rgb;
     }
-    const float4 color = vro_pbr_shade(in, albedo, N, metalness, roughness, ao, emissive, material, lighting,
-                                      shadow_map, irradiance_map, prefiltered_map, brdf_map);
-    return VROMakeLightingOut(color, material);
+    VROSurface _surface = VROMakeSurface(material, albedo,
+                                         float3(0.0), N, in.texcoord,
+                                         in.surface_position, in.camera_position);
+    _surface.roughness = max(roughness, 0.06);
+    _surface.metalness = metalness;
+    _surface.ao = ao;
+
+#pragma surface_modifier_body
+
+    float4 _output_color = vro_pbr_shade(_surface, in.ambient_color, emissive, lighting, shadow_map,
+                                         irradiance_map, prefiltered_map, brdf_map);
+
+#pragma fragment_modifier_body
+
+    return VROMakeLightingOut(_output_color, material);
 }
 
 vertex VRODistortionVertexOut distortion_vertex(VRODistortionAttributes attributes [[ stage_in ]],

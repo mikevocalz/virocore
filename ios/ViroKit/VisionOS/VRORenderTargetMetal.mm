@@ -538,6 +538,8 @@ void VRORenderTargetMetal::beginPass(MTLLoadAction loadAction) {
         }
     } else {
         if (!_hydrated && !hydrate()) {
+            // What is drawn for this target must not land in the previous one.
+            _host->endActiveEncoder();
             return;
         }
         rebuildPassDescriptor(loadAction);

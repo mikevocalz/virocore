@@ -465,13 +465,19 @@ void VROMaterialSubstrateMetal::loadBlinnLighting(const VROMaterial &material) {
     _fragmentProgramName = fragmentProgram;
 }
 
-void VROMaterialSubstrateMetal::bindMaterialUniforms(float opacity, const VROGeometry &geometry,
+void VROMaterialSubstrateMetal::bindMaterialUniforms(float opacity, const VROGeometry &geometry, VRODriver &driver,
                                                      id <MTLRenderCommandEncoder> encoder) {
     // Copied into the command buffer: nodes sharing a material draw it with different
     // opacities in the same frame.
     VROMaterialUniforms values = {};
     VROMaterialUniforms *uniforms = &values;
-    uniforms->diffuse_surface_color = toVectorFloat4(_material.getDiffuse().getColor());
+    VROVector4f diffuse  = _material.getDiffuse().getColor();
+    VROVector4f emission = _material.getEmission().getColor();
+    if (driver.isLinearRenderingEnabled()) {
+        diffuse  = VROMathConvertSRGBToLinearColor(diffuse);
+        emission = VROMathConvertSRGBToLinearColor(emission);
+    }
+    uniforms->diffuse_surface_color = toVectorFloat4(diffuse);
     uniforms->diffuse_intensity = _material.getDiffuse().getIntensity();
     uniforms->shininess = _material.getShininess();
     uniforms->alpha = _material.getTransparency() * opacity;
@@ -484,7 +490,6 @@ void VROMaterialSubstrateMetal::bindMaterialUniforms(float opacity, const VROGeo
     uniforms->alpha_cutoff =
         _material.getTransparencyMode() == VROTransparencyMode::Mask ? _material.getAlphaCutoff() : 0.0f;
     uniforms->texture_transform = toMatrixFloat4x4(_material.getDiffuse().getContentsTransform());
-    VROVector4f emission = _material.getEmission().getColor();
     uniforms->emissive_color = toVectorFloat3(VROVector3f(emission.x, emission.y, emission.z));
     uniforms->ignores_diffuse_alpha = _material.getIgnoresDiffuseAlpha() ? 1 : 0;
     uniforms->pbr_maps = pbrMaps(_material);
@@ -623,15 +628,21 @@ void VROMaterialSubstrateMetal::bindLights(int lightsHash,
     VROVector3f ambientLight;
     
     for (const std::shared_ptr<VROLight> &light : lights) {
+        // As VROLightingUBO gives them to the GL shaders.
+        VROVector3f color = light->getColor();
+        if (driver->isLinearRenderingEnabled()) {
+            color = VROMathConvertSRGBToLinearColor(color);
+        }
+        color = color * light->getColorFromTemperature();
         if (light->getType() == VROLightType::Ambient) {
-            ambientLight += light->getColor();
+            ambientLight += color.scale(light->getIntensity() / 1000.0);
         }
         else if (uniforms->num_lights < kMaxLights) {
             VROLightUniforms &light_uniforms = uniforms->lights[uniforms->num_lights];
             light_uniforms.type = (int) light->getType();
-            light_uniforms.color = toVectorFloat3(light->getColor());
+            light_uniforms.color = toVectorFloat3(color);
             light_uniforms.position = toVectorFloat3(light->getTransformedPosition());
-            light_uniforms.direction = toVectorFloat3(light->getDirection());
+            light_uniforms.direction = toVectorFloat3(light->getTransformedDirection());
             light_uniforms.attenuation_start_distance = light->getAttenuationStartDistance();
             light_uniforms.attenuation_end_distance = light->getAttenuationEndDistance();
             light_uniforms.attenuation_falloff_exp = light->getAttenuationFalloffExponent();
@@ -642,8 +653,10 @@ void VROMaterialSubstrateMetal::bindLights(int lightsHash,
 
             // Shadowing. VROShadowPreprocess assigns each shadow-casting light a slice
             // of the shadow map array and leaves the index at -1 otherwise, which is what
-            // the shader tests before sampling.
-            light_uniforms.shadow_map_index = light->getShadowMapIndex();
+            // the shader tests before sampling. The light keeps its index when shadows are
+            // turned off, so that alone does not mean that there is a map.
+            const bool isShadowed = context.getShadowMap() && _material.getReceivesShadows();
+            light_uniforms.shadow_map_index = isShadowed ? light->getShadowMapIndex() : -1;
             light_uniforms.shadow_bias      = light->getShadowBias();
             light_uniforms.shadow_opacity   = light->getShadowOpacity();
             uniforms->shadow_view_matrices[uniforms->num_lights] =

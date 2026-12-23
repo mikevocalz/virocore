@@ -62,6 +62,15 @@ template <typename T>
 static T VROInverseSqrt(T x) {
     return rsqrt(x);
 }
+// GLSL compares vectors as a whole, MSL component by component.
+static bool VROAll(bool value)  { return value; }
+static bool VROAll(bool2 value) { return all(value); }
+static bool VROAll(bool3 value) { return all(value); }
+static bool VROAll(bool4 value) { return all(value); }
+template <typename T, typename U>
+static bool VROEqual(T a, U b) {
+    return VROAll(a == b);
+}
 static float4 VROTexture(texture2d<float> source, sampler source_sampler, float2 uv) {
     return source.sample(source_sampler, uv);
 }
@@ -205,14 +214,130 @@ static bool isWordPart(char c) {
     return isalnum((unsigned char)c) || c == '_';
 }
 
+// The variables that GLSL shaders have at global scope, where the Metal functions keep them.
+static const std::map<std::string, std::string> &getStageVariables(VROShaderEntryPoint entryPoint) {
+    static const std::map<std::string, std::string> vertex = {
+        { "camera_position",   "view.camera_position" },
+        { "model_matrix",      "view.model_matrix" },
+        { "view_matrix",       "view.view_matrix" },
+        { "projection_matrix", "view.projection_matrix" },
+        { "normal_matrix",     "view.normal_matrix" },
+        { "gl_InstanceID",     "v_instance_id" },
+    };
+    static const std::map<std::string, std::string> fragment = {
+        { "camera_position",    "in.camera_position" },
+        { "v_texcoord",         "in.texcoord" },
+        { "v_surface_position", "in.surface_position" },
+        { "v_color",            "in.color" },
+    };
+    static const std::map<std::string, std::string> none;
+    switch (entryPoint) {
+        case VROShaderEntryPoint::Geometry:
+        case VROShaderEntryPoint::Vertex:   return vertex;
+        case VROShaderEntryPoint::Surface:
+        case VROShaderEntryPoint::Fragment: return fragment;
+        default:                            return none;
+    }
+}
+
+static std::string withoutComments(const std::string &source) {
+    std::string output;
+    size_t i = 0;
+    while (i < source.size()) {
+        if (source.compare(i, 2, "//") == 0) {
+            i = std::min(source.find('\n', i), source.size());
+        } else if (source.compare(i, 2, "/*") == 0) {
+            const size_t end = source.find("*/", i + 2);
+            i = end == std::string::npos ? source.size() : end + 2;
+            output += ' ';
+        } else {
+            output += source[i++];
+        }
+    }
+    return output;
+}
+
+// Whether an operand of == or != ends before the character at i: everything that binds less
+// tightly does, and so do the ends of the statement and of the enclosing parentheses.
+static bool isOperandBoundary(const std::string &source, size_t i) {
+    const char c    = source[i];
+    const char next = i + 1 < source.size() ? source[i + 1] : 0;
+    const char last = i > 0 ? source[i - 1] : 0;
+    if (c == '=') {
+        return last != '<' && last != '>';
+    }
+    if (c == '!') {
+        return next == '=';
+    }
+    return strchr(",;{}?:&|^", c) != nullptr;
+}
+
+// Rewrites a == b and a != b as calls that also take vectors.
+static std::string translateComparisons(std::string source) {
+    size_t i = 0;
+    while (i + 1 < source.size()) {
+        const bool isEqual = source.compare(i, 2, "==") == 0;
+        if (!isEqual && source.compare(i, 2, "!=") != 0) {
+            i++;
+            continue;
+        }
+        const size_t lineStart = source.rfind('\n', i) == std::string::npos ? 0 : source.rfind('\n', i) + 1;
+        const size_t lineText  = source.find_first_not_of(" \t", lineStart);
+        if (source[lineText] == '#') {
+            i += 2;
+            continue;
+        }
+
+        size_t start = i;
+        for (int depth = 0; start > 0; start--) {
+            const char c = source[start - 1];
+            if (c == ')' || c == ']') {
+                depth++;
+            } else if (c == '(' || c == '[') {
+                if (depth-- == 0) {
+                    break;
+                }
+            } else if (depth == 0 && isOperandBoundary(source, start - 1)) {
+                break;
+            }
+        }
+        start = source.find_first_not_of(" \t\n", start);
+        if (source.compare(start, 7, "return ") == 0) {
+            start += 7;
+        }
+
+        size_t end = i + 2;
+        for (int depth = 0; end < source.size(); end++) {
+            const char c = source[end];
+            if (c == '(' || c == '[') {
+                depth++;
+            } else if (c == ')' || c == ']') {
+                if (depth-- == 0) {
+                    break;
+                }
+            } else if (depth == 0 && isOperandBoundary(source, end)) {
+                break;
+            }
+        }
+        const std::string left  = source.substr(start, i - start);
+        const std::string right = source.substr(i + 2, end - i - 2);
+        source.replace(start, end - start,
+                       std::string(isEqual ? "" : "!") + "VROEqual(" + left + ", " + right + ")");
+        // The operands can hold comparisons of their own.
+        i = start + 1;
+    }
+    return source;
+}
+
 std::string VROMetalShaderTranslator::translate(const std::shared_ptr<VROShaderModifier> &modifier,
                                                 const std::string &block) const {
     std::string source = modifier->getBodySource();
     VROStringUtil::replaceAll(source, modifier->getDirective(VROShaderSection::Body), "");
+    source = translateComparisons(withoutComments(source));
 
-    std::map<std::string, std::string> uniforms;
+    std::map<std::string, std::string> variables = getStageVariables(modifier->getEntryPoint());
     for (const Uniform &uniform : _uniforms) {
-        uniforms[uniform.name] = uniformExpression(uniform, block);
+        variables[uniform.name] = uniformExpression(uniform, block);
     }
 
     std::string output;
@@ -253,8 +378,8 @@ std::string VROMetalShaderTranslator::translate(const std::shared_ptr<VROShaderM
                 continue;
             }
         }
-        auto uniform = uniforms.find(word);
-        output += uniform != uniforms.end() ? uniform->second : translateWord(word);
+        auto variable = variables.find(word);
+        output += variable != variables.end() ? variable->second : translateWord(word);
     }
     return output;
 }
