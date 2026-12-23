@@ -12,10 +12,22 @@
 # build asks for. SIMULATOR_ARCHS="arm64 x86_64" adds x86_64 back for an older toolchain.
 # Libraries/*/x86_64 and Libraries/GVRAudioSDK/simulator hold the simulator archives ViroKit
 # links (ios/build_ios_simulator_libs.sh made their arm64 slices).
+#
+# VRORiveContent and the Rive runtime are part of the framework; the runtime is built first
+# if apple/rive/out does not have it. VIRO_WITH_RIVE=0 leaves both out.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DERIVED="$REPO_ROOT/ios/build/derived-data"
 SIMULATOR_ARCHS="${SIMULATOR_ARCHS:-arm64}"
+VIRO_WITH_RIVE="${VIRO_WITH_RIVE:-1}"
+
+if [ "$VIRO_WITH_RIVE" = 1 ]; then
+  for target in ios-device ios-simulator; do
+    if [ ! -f "$REPO_ROOT/apple/rive/out/$target/libviro_rive_runtime.a" ]; then
+      "$REPO_ROOT/scripts/build-rive-runtime-apple.sh" "$target"
+    fi
+  done
+fi
 cd "$REPO_ROOT/ios"
 
 xcodebuild \
@@ -23,7 +35,8 @@ xcodebuild \
   -scheme ViroKit \
   -sdk iphoneos \
   -configuration Release \
-  -derivedDataPath "$DERIVED"
+  -derivedDataPath "$DERIVED" \
+  VIRO_WITH_RIVE="$VIRO_WITH_RIVE"
 
 xcodebuild \
   -workspace ViroRenderer.xcworkspace \
@@ -31,6 +44,7 @@ xcodebuild \
   -sdk iphonesimulator \
   -configuration Release \
   -derivedDataPath "$DERIVED" \
+  VIRO_WITH_RIVE="$VIRO_WITH_RIVE" \
   ARCHS="$SIMULATOR_ARCHS" \
   ONLY_ACTIVE_ARCH=NO
 
