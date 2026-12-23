@@ -29,7 +29,8 @@ compositor finish pass (route B2); see [VRORivePanel](#vrorivepanel) and
   imports the archives, links them into `viro_renderer` with `--exclude-libs`, and
   defines `viro_rive_sources()` for any source that includes rive headers.
 - `android/sharedCode/src/main/cpp/VRORivePanel*.{h,cpp}` is the producer.
-  `VRORivePanelScene.cpp` is the only one that includes rive headers.
+  `VRORivePanelScene.cpp`, `VRORivePanelPlayer.cpp` and `VRORivePanelContent.cpp` are the
+  only ones that include rive headers.
 
 Outputs go to `android/rive/out/android_arm64_release/` and fetched sources to
 `android/rive/dependencies/`. Both are gitignored.
@@ -170,7 +171,9 @@ rive. On armeabi-v7a, or with `-DVIRO_WITH_RIVE=OFF`, the same symbols exist,
 | `VRORivePanelEGL.cpp` | EGL display/config/context, pbuffer, window surface, window ref | C++17, exceptions |
 | `VRORivePanelGeometry.cpp` | Fit/alignment transform, corner hit test, pointer routing | C++17 |
 | `VRORivePanelRing.cpp` | Texture ring for route B2: three RGBA8 textures and their fences | C++17 |
-| `VRORivePanelScene.cpp` | Render context, File, artboard, state machine, view model | `viro_rive_sources()` |
+| `VRORivePanelScene.cpp` | GLES render context and render targets | `viro_rive_sources()` |
+| `VRORivePanelPlayer.cpp` | File, view-model writes, pointer, advance, draw; shared with Apple | `viro_rive_sources()` |
+| `VRORivePanelContent.cpp` | Artboard, state machine and view-model instances and their teardown order; shared with Apple | `viro_rive_sources()` |
 | `VROOpenXRRivePanelProducer.cpp` | Route B2 finish pass on the XR render thread | C++14, all ABIs |
 | `VROOpenXRRivePanelFallback.cpp` | Scene-mesh fallback texture for an evicted B2 panel | C++14, all ABIs |
 
