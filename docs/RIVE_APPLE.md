@@ -93,8 +93,16 @@ With it, a target needs:
 - **Archive** `libviro_rive_runtime.a` of the same platform: device or simulator.
 - **Frameworks** Metal, Foundation, CoreGraphics, CoreText, and on iOS CoreVideo and OpenGLES.
 
-`ViroKitVisionOS` is itself a static library. Its consumer has to link the archive too, or the
-archive has to be merged into it. Hidden visibility does not keep two static copies of Rive
+These targets are set up for it. Each leaves Rive out unless it is asked for:
+
+| Target | With Rive |
+| --- | --- |
+| `ViroKit` (iOS framework) | `scripts/build_ios_framework.sh`, unless `VIRO_WITH_RIVE=0`; in Xcode, the build setting `VIRO_WITH_RIVE = 1` |
+| `ViroKitVisionOS` (static library) | `ios/build_visionos.sh`, unless `VIRO_WITH_RIVE=0`; it merges the archives into `ViroKit.xcframework` |
+| `viro_metal_renderer` (macOS, `desktop/ViroMetalRenderer.cmake`) | `-DVIRO_WITH_RIVE=ON`, after `scripts/build-rive-runtime-apple.sh macos` |
+
+`ViroKitVisionOS` is itself a static library: whoever links it without `build_visionos.sh`
+has to link the archive too. Hidden visibility does not keep two static copies of Rive
 apart: an app that also links another static Rive runtime gets duplicate symbols. In the iOS
 `ViroKit` framework, which is dynamic, no Rive symbol is exported.
 
@@ -160,10 +168,6 @@ and no tone mapping. The textures have no mipmaps, so size them for the distance
 from.
 
 - Node opacity scales the alpha but not the premultiplied colour. Fade inside the artboard.
-- The Metal Constant shaders add the scene's ambient light on top of the texture
-  (`constant_lighting_fragment_t` in `Shaders.metal`); the OpenGL ones do not. With an ambient
-  light in the scene, content on visionOS and macOS is brighter than it was drawn. Until that
-  shader changes, keep ambient light off the node with `VRONode::setLightReceivingBitMask`.
 
 ## Tests
 
@@ -172,7 +176,7 @@ from.
 | `scripts/test-rive-content.sh` | Queue, frame and failure logic with a fake backend, under ThreadSanitizer; the build without Rive | Linux, macOS |
 | `scripts/test-rive-panel-content.sh` | The shared file, content and draw code against the real Rive core, under AddressSanitizer | Linux, macOS |
 | `scripts/test-rive-panel-geometry.sh` | Fit and alignment against Rive's own | Linux, macOS |
-| `tests/metal/rive_content_test.mm` | Pixels read back from the GPU, ordering, resize, teardown | macOS with Metal; needs a host that calls `runRiveContentTests` |
+| `tests/metal/rive_content_test.mm`, in `viro_metal_tests` | Pixels read back from the GPU, ordering, resize, teardown | macOS with Metal |
 
 ## Not verified
 

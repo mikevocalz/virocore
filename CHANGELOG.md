@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## Unreleased — mikevocalz/virocore fork
+
+### Added
+
+- **visionOS and macOS: a complete Metal driver (`VRODriverVisionOS`, `VRODriverMetal`, `VRORenderTargetMetal`).** Every draw now uses the depth, stencil, colour mask, culling and blend state of its material and target; before, most of that state was stored and never reached Metal. Portals, bloom, tone mapping, blurs, image-based lighting, shadows, particles, IK and the image effects (sepia, pixelated and the rest) draw for real, and so do blits of colour, depth and stencil. `VROVisionOSRenderStubs.cpp` is gone. What the platform cannot do says so: FBX models fail to load with a message, and `VROARShadow` does nothing because there is no camera image.
+- **visionOS and macOS: GLSL shader modifiers (`VROMetalShaderTranslator`).** Surface, fragment, geometry and vertex modifiers are translated to Metal with all their uniforms and up to four textures of their own, on every lighting model. Modifiers that replace the lighting model, pass varyings, or read the scene depth or the camera image are not supported, and log that.
+- **visionOS and macOS: sound (`VROSoundEngineApple`).** `VROSound`, `VROSoundEffect` and sound fields play through AVAudioEngine, with distance attenuation and rooms.
+- **Apple platforms: Rive content on any geometry (`VRORiveContent`, [docs/RIVE_APPLE.md](docs/RIVE_APPLE.md)).** Rive's Metal renderer draws an artboard into a texture that belongs to the scene. `ViroKit` for iOS and `ViroKitVisionOS` carry the Rive runtime unless they are built with `VIRO_WITH_RIVE=0`.
+- **Tests of the Metal renderer (`tests/metal`).** They draw scenes on a Mac's GPU and check the pixels. CI runs them, and builds the visionOS framework and an app that links it.
+
+### Changed
+
+- **visionOS and macOS: colours match iOS and Android.** Material and light colours are sRGB and are converted to linear light before shading, as the OpenGL renderer does, so mid-tones are darker than before. Light temperature, the intensity of ambient lights, vertex colours and emission now count on every lighting model, and Constant materials no longer take ambient light.
+
 ## v3.5.0-moyo.1
 
 The renderer uses the 3.5.0 release on both Android and Apple. Android reads the fork version from `VERSION` in shallow CI checkouts. ViroKit advertises 3.5.0, build 3501, and the podspec carries the fork revision. The Intel world-mesh test links against the same Bullet headers as the renderer.
