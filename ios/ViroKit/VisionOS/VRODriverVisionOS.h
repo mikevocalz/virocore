@@ -38,6 +38,7 @@
 // CPU-only vertex buffer: holds VROData for CPU-side operations (e.g. processTangent).
 // hydrate() is a no-op because VROGeometrySubstrateMetal creates its own MTLBuffer.
 class VROTypeface;
+class VROSoundEngineApple;
 
 class VROVertexBufferCPU final : public VROVertexBuffer {
 public:
@@ -183,14 +184,23 @@ public:
      */
     std::shared_ptr<VROImagePostProcess> newMetalPostProcess(const std::string &fragmentFunction);
 
-    // Sound — not supported; return null
-    std::shared_ptr<VROSound> newSound(std::shared_ptr<VROSoundData>, VROSoundType) override {
-        return nullptr;
-    }
-    std::shared_ptr<VROAudioPlayer> newAudioPlayer(std::shared_ptr<VROSoundData>) override {
-        return nullptr;
-    }
-    void setSoundRoom(float, float, float, std::string, std::string, std::string) override {}
+    // Sound: VROSounds and one-shots play through VROSoundEngineApple, the players are
+    // the iOS ones. The frame and pause hooks are overridden only for the sound engine.
+    std::shared_ptr<VROSound> newSound(std::shared_ptr<VROSoundData> data, VROSoundType type) override;
+    std::shared_ptr<VROSound> newSound(std::string resource, VROResourceType resourceType,
+                                       VROSoundType type) override;
+    bool playSoundOneShot(std::shared_ptr<VROSoundData> data, VROSoundType type,
+                          VROVector3f position, float volume, VROSoundRolloffModel rolloffModel,
+                          float minDistance, float maxDistance) override;
+    std::shared_ptr<VROAudioPlayer> newAudioPlayer(std::shared_ptr<VROSoundData> data) override;
+    std::shared_ptr<VROAudioPlayer> newAudioPlayer(std::string path, bool isLocal) override;
+    std::shared_ptr<VROAudioPlayer> newStreamingAudioPlayer() override;
+    void setSoundRoom(float sizeX, float sizeY, float sizeZ, std::string wallMaterial,
+                      std::string ceilingMaterial, std::string floorMaterial) override;
+    void willRenderFrame(const VRORenderContext &context) override;
+    void pause() override;
+    void resume() override;
+    std::shared_ptr<VROSoundEngineApple> getSoundEngine() const { return _soundEngine; }
 
     /*
      Text. freetype is built from source for xros (ios/build_freetype_visionos.sh) and the
@@ -212,6 +222,7 @@ public:
     void *getGraphicsContext() override { return nullptr; }
 
 private:
+    const std::shared_ptr<VROSoundEngineApple> _soundEngine;
     std::shared_ptr<VRORenderTargetMetal> _displayTarget;
     std::shared_ptr<VRORenderTarget> _boundTarget;
     std::shared_ptr<VROFrameScheduler> _frameScheduler = std::make_shared<VROFrameScheduler>();

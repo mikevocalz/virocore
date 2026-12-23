@@ -15,11 +15,15 @@
 #include "VROLight.h"
 #include "VROSharedStructures.h"
 #include "VROData.h"
+#include "VROAudioPlayeriOS.h"
+#include "VROAudioPlayerStreamiOS.h"
+#include "VROSoundApple.h"
+#include "VROSoundEngineApple.h"
 
 // ── Constructor ──────────────────────────────────────────────────────────────
 
 VRODriverVisionOS::VRODriverVisionOS(id <MTLDevice> device)
-    : VRODriverMetal(device)
+    : VRODriverMetal(device), _soundEngine(VROSoundEngineApple::create())
 {
     // CompositorServices pixel formats (matching ViroImmersiveSpace.swift LayerConfiguration)
     setColorPixelFormat(MTLPixelFormatBGRA8Unorm_sRGB);
@@ -267,6 +271,55 @@ std::shared_ptr<VROTypefaceCollection> VRODriverVisionOS::newTypefaceCollection(
         typefaces.push_back(typeface);
     }
     return std::make_shared<VROTypefaceCollection>(typefaces);
+}
+
+// ── Sound ─────────────────────────────────────────────────────────────────────
+
+std::shared_ptr<VROSound> VRODriverVisionOS::newSound(std::shared_ptr<VROSoundData> data, VROSoundType type) {
+    return VROSoundApple::create(data, _soundEngine, type);
+}
+
+std::shared_ptr<VROSound> VRODriverVisionOS::newSound(std::string resource, VROResourceType resourceType,
+                                                      VROSoundType type) {
+    return VROSoundApple::create(resource, resourceType, _soundEngine, type);
+}
+
+bool VRODriverVisionOS::playSoundOneShot(std::shared_ptr<VROSoundData> data, VROSoundType type,
+                                         VROVector3f position, float volume, VROSoundRolloffModel rolloffModel,
+                                         float minDistance, float maxDistance) {
+    return _soundEngine->playOneShot(data, type, position, volume, rolloffModel, minDistance, maxDistance);
+}
+
+std::shared_ptr<VROAudioPlayer> VRODriverVisionOS::newAudioPlayer(std::shared_ptr<VROSoundData> data) {
+    return std::make_shared<VROAudioPlayeriOS>(data);
+}
+
+std::shared_ptr<VROAudioPlayer> VRODriverVisionOS::newAudioPlayer(std::string path, bool isLocal) {
+    return std::make_shared<VROAudioPlayeriOS>(path, isLocal);
+}
+
+std::shared_ptr<VROAudioPlayer> VRODriverVisionOS::newStreamingAudioPlayer() {
+    return std::make_shared<VROAudioPlayerStreamiOS>();
+}
+
+void VRODriverVisionOS::setSoundRoom(float sizeX, float sizeY, float sizeZ, std::string wallMaterial,
+                                     std::string ceilingMaterial, std::string floorMaterial) {
+    _soundEngine->setRoom(sizeX, sizeY, sizeZ, wallMaterial, ceilingMaterial, floorMaterial);
+}
+
+void VRODriverVisionOS::willRenderFrame(const VRORenderContext &context) {
+    VRODriverMetal::willRenderFrame(context);
+    _soundEngine->updateListener(context);
+}
+
+void VRODriverVisionOS::pause() {
+    VRODriverMetal::pause();
+    _soundEngine->pause();
+}
+
+void VRODriverVisionOS::resume() {
+    VRODriverMetal::resume();
+    _soundEngine->resume();
 }
 
 #endif  // VRO_METAL

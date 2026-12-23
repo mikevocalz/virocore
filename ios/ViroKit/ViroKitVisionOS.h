@@ -14,7 +14,7 @@
 //    • UIKit / GLKit (not applicable on xros)
 //    • ARKit iOS session / frame types — the AR subsystem is not in this target
 //    • FBX loader (protobuf) — not recompiled for xros
-//    • Audio — no backend on visionOS; VRODriverVisionOS overrides it
+//    • Audio — VRODriverVisionOS makes the sounds; include VROSound.h or VROAudioPlayer.h
 //
 //  Text and physics ARE included: freetype and bullet were built for xros in M5.
 //    • OpenGL / Cardboard / GVR
