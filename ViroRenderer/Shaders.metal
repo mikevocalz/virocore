@@ -33,8 +33,10 @@
 #include <metal_stdlib>
 using namespace metal;
 
+// The uniforms of a material's shader modifiers; VROMetalShaderTranslator gives each its
+// place.
 struct VROCustomUniforms {
-#pragma custom_uniforms
+    float4 slots[64];
 };
 
 // Material textures carry their own sampler: texture slot n pairs with
@@ -53,6 +55,7 @@ typedef struct {
     float3 normal         [[ attribute(1) ]];
     float4 color          [[ attribute(2) ]];
     float2 texcoord       [[ attribute(3) ]];
+    float4 tangent        [[ attribute(4) ]];
     float4 bone_weights   [[ attribute(7) ]];
     uint4  bone_indices   [[ attribute(8) ]];
 } VRORendererAttributes;
@@ -151,6 +154,10 @@ static VROLightingFragmentOut VROMakeLightingOut(float4 color,
     if (material.ignores_diffuse_alpha != 0) {
         color.a = material.alpha;
     }
+    // Set only for a Mask material; see VROMaterialShaderBinding::bindGeometryUniforms.
+    if (material.alpha_cutoff > 0.0 && color.a < material.alpha_cutoff) {
+        discard_fragment();
+    }
     out.color = color;
     if (kVROHasToneMappingMask) {
         out.tone_mask = float4(material.tone_mapping_mask);
@@ -163,9 +170,7 @@ static VROLightingFragmentOut VROMakeLightingOut(float4 color,
         out.bloom = contributes ? float4(color.rgb * color.a, color.a) : float4(0.0);
     }
     if (kVROHasPostProcessMask) {
-        // Per-material post-process masking is not plumbed through on Metal yet; an empty
-        // mask means every fragment is treated as unmasked.
-        out.post_mask = float4(0.0);
+        out.post_mask = float4(material.post_process_mask);
     }
     return out;
 }
@@ -231,7 +236,6 @@ typedef struct {
     float3 surface_position;
     float3 camera_position;
 
-    float3 ambient_color;
     float4 material_color;
     float  diffuse_intensity;
     float  material_alpha;
@@ -257,7 +261,9 @@ vertex VROConstantLightingVertexOut constant_lighting_vertex(VRORendererAttribut
     VROShaderGeometry _geometry;
     _geometry.position = attributes.position;
     _geometry.normal = attributes.normal;
+    _geometry.tangent = attributes.tangent.xyz;
     _geometry.texcoord = attributes.texcoord;
+    _geometry.color = attributes.color;
     _geometry.bone_weights = attributes.bone_weights;
     _geometry.bone_indices = attributes.bone_indices;
 
@@ -279,7 +285,7 @@ vertex VROConstantLightingVertexOut constant_lighting_vertex(VRORendererAttribut
     out.position = _vertex.position;
     out.instance_id = v_instance_id;
     out.texcoord = (material.texture_transform * float4(_geometry.texcoord, 0.0, 1.0)).xy;
-    out.ambient_color = lighting.ambient_light_color;
+    out.color = _geometry.color;
     out.material_color = material.diffuse_surface_color;
     out.diffuse_intensity = material.diffuse_intensity;
     out.material_alpha = material.alpha;
@@ -287,6 +293,11 @@ vertex VROConstantLightingVertexOut constant_lighting_vertex(VRORendererAttribut
     out.camera_position = view.camera_position;
 
     return out;
+}
+
+// Constant materials take no light, ambient included: constant_fsh.glsl is the reference.
+static float4 VROConstantColor(VROSurface surface, float diffuse_intensity) {
+    return float4(surface.diffuse_color.xyz * diffuse_intensity, surface.alpha * surface.diffuse_color.a);
 }
 
 fragment VROLightingFragmentOut constant_lighting_fragment_c(VROConstantLightingVertexOut in [[ stage_in ]],
@@ -299,7 +310,7 @@ fragment VROLightingFragmentOut constant_lighting_fragment_c(VROConstantLighting
 #pragma fragment_modifier_uniforms
 
     VROSurface _surface;
-    _surface.diffuse_color = in.material_color;
+    _surface.diffuse_color = in.material_color * in.color;
     _surface.specular_color = float4(0, 0, 0, 0);
     _surface.shininess = material.shininess;
     _surface.roughness = material.roughness;
@@ -308,14 +319,13 @@ fragment VROLightingFragmentOut constant_lighting_fragment_c(VROConstantLighting
     _surface.normal = float3(0, 0, 1);
     _surface.position = in.surface_position;
     _surface.view = normalize(in.camera_position - in.surface_position);
-    _surface.diffuse_texcoord = float2(0, 0);
+    _surface.diffuse_texcoord = in.texcoord;
     _surface.specular_texcoord = float2(0, 0);
     _surface.alpha = in.material_alpha;
     
 #pragma surface_modifier_body
 
-    float4 _output_color = float4(_surface.diffuse_color.xyz * lighting.ambient_light_color + _surface.diffuse_color.xyz * in.diffuse_intensity,
-                                  _surface.alpha * _surface.diffuse_color.a);
+    float4 _output_color = VROConstantColor(_surface, in.diffuse_intensity);
 
 #pragma fragment_modifier_body
 
@@ -336,18 +346,18 @@ fragment VROLightingFragmentOut constant_lighting_fragment_t(VROConstantLighting
     float4 diffuse_texture_color = texture.sample(texture_sampler, in.texcoord);
 
     VROSurface _surface;
-    _surface.diffuse_color = diffuse_texture_color;
+    _surface.diffuse_color = in.material_color * in.color * diffuse_texture_color;
     _surface.specular_color = float4(0, 0, 0, 0);
     _surface.shininess = material.shininess;
     _surface.normal = float3(0, 0, 1);
     _surface.position = in.surface_position;
     _surface.view = normalize(in.camera_position - in.surface_position);
+    _surface.diffuse_texcoord = in.texcoord;
     _surface.alpha = in.material_alpha;
 
 #pragma surface_modifier_body
 
-    float4 _output_color = float4(_surface.diffuse_color.xyz * lighting.ambient_light_color + _surface.diffuse_color.xyz * in.diffuse_intensity,
-                                  _surface.alpha * _surface.diffuse_color.a);
+    float4 _output_color = VROConstantColor(_surface, in.diffuse_intensity);
 
 #pragma fragment_modifier_body
 
@@ -369,17 +379,18 @@ fragment VROLightingFragmentOut constant_lighting_fragment_q(VROConstantLighting
     float4 texture_color = texture.sample(texture_sampler, texcoord);
 
     VROSurface _surface;
-    _surface.diffuse_color = in.material_color * texture_color;
+    _surface.diffuse_color = in.material_color * in.color * texture_color;
     _surface.specular_color = float4(0, 0, 0, 0);
     _surface.shininess = material.shininess;
     _surface.normal = float3(0, 0, 1);
     _surface.position = in.surface_position;
     _surface.view = normalize(in.camera_position - in.surface_position);
+    _surface.diffuse_texcoord = in.texcoord;
     _surface.alpha = in.material_alpha;
 
 #pragma surface_modifier_body
 
-    float4 _output_color = float4(_surface.diffuse_color.xyz * lighting.ambient_light_color + _surface.diffuse_color.xyz * in.diffuse_intensity, _surface.alpha);
+    float4 _output_color = VROConstantColor(_surface, in.diffuse_intensity);
 
 #pragma fragment_modifier_body
 
@@ -425,6 +436,7 @@ vertex VROLambertLightingVertexOut lambert_lighting_vertex(VRORendererAttributes
     VROShaderGeometry _geometry;
     _geometry.position = attributes.position;
     _geometry.normal = attributes.normal;
+    _geometry.tangent = attributes.tangent.xyz;
     _geometry.texcoord = attributes.texcoord;
     _geometry.color = attributes.color;
     _geometry.bone_weights = attributes.bone_weights;
@@ -710,6 +722,7 @@ vertex VROPhongLightingVertexOut phong_lighting_vertex(VRORendererAttributes att
     VROShaderGeometry _geometry;
     _geometry.position = attributes.position;
     _geometry.normal = attributes.normal;
+    _geometry.tangent = attributes.tangent.xyz;
     _geometry.texcoord = attributes.texcoord;
     _geometry.color = attributes.color;
     _geometry.bone_weights = attributes.bone_weights;
@@ -1046,6 +1059,7 @@ vertex VROBlinnLightingVertexOut blinn_lighting_vertex(VRORendererAttributes att
     VROShaderGeometry _geometry;
     _geometry.position = attributes.position;
     _geometry.normal = attributes.normal;
+    _geometry.tangent = attributes.tangent.xyz;
     _geometry.texcoord = attributes.texcoord;
     _geometry.color = attributes.color;
     _geometry.bone_weights = attributes.bone_weights;
@@ -1488,6 +1502,7 @@ vertex VROPBRLightingVertexOut pbr_lighting_vertex(VRORendererAttributes attribu
     VROShaderGeometry _geometry;
     _geometry.position = attributes.position;
     _geometry.normal = attributes.normal;
+    _geometry.tangent = attributes.tangent.xyz;
     _geometry.texcoord = attributes.texcoord;
     _geometry.color = attributes.color;
     _geometry.bone_weights = attributes.bone_weights;
@@ -1816,21 +1831,6 @@ vertex VROSilhouetteVertexOut silhouette_skinned_vertex(VRORendererAttributes at
     return out;
 }
 
-// A plain silhouette needs no fragment stage at all — VROGeometrySubstrateMetal builds
-// that pipeline with a nil fragment function, which is both legal and the fast path for
-// a depth-only target. Only the textured variant needs one, and it writes nothing: a
-// void fragment stage is valid whether or not the pass has a colour attachment, so the
-// same function serves the depth-only shadow target and the colour-masked portal pass.
-fragment void silhouette_fragment_textured(VROSilhouetteVertexOut in [[ stage_in ]],
-                                           texture2d<float> diffuse_texture [[ texture(0) ]],
-                                           sampler diffuse_texture_sampler [[ sampler(0) ]]) {
-    const float alpha = diffuse_texture.sample(diffuse_texture_sampler, in.texcoord).a;
-    // Cut-outs must not cast a solid shadow.
-    if (alpha < 0.5) {
-        discard_fragment();
-    }
-}
-
 // ── Tracking areas (visionOS hover) ───────────────────────────────────────────
 //
 // visionOS applies its own gaze-driven hover effect to a Metal immersive app, but it needs to
@@ -1904,6 +1904,20 @@ vertex VROPostProcessVertexOut post_process_vertex(uint vid [[ vertex_id ]],
     out.position = float4(ndc, 0.0, 1.0);
     const float2 uv = ndc * 0.5 + 0.5;
     out.texcoord = float2(uv.x, (flip_y > 0.5) ? uv.y : (1.0 - uv.y));
+    return out;
+}
+
+// Copies a depth texture into the depth attachment, for targets whose depth formats
+// differ and a blit cannot join.
+struct VRODepthCopyOut {
+    float depth [[ depth(any) ]];
+};
+
+fragment VRODepthCopyOut post_copy_depth(VROPostProcessVertexOut in [[ stage_in ]],
+                                         depth2d<float> source [[ texture(0) ]]) {
+    constexpr sampler nearest(coord::normalized, filter::nearest, address::clamp_to_edge);
+    VRODepthCopyOut out;
+    out.depth = source.sample(nearest, in.texcoord);
     return out;
 }
 
@@ -2033,16 +2047,6 @@ fragment float4 post_gaussian_blur(VROPostProcessVertexOut in [[ stage_in ]],
         result += source.sample(kVROPostSampler, in.texcoord - delta) * weight;
     }
     return result * uniforms.intensity;
-}
-
-// Additive blend of a bloom texture back over the scene. The bloom input is
-// premultiplied, matching the OpenGL path's PremultiplyAlpha blend mode.
-fragment float4 post_additive_blend(VROPostProcessVertexOut in [[ stage_in ]],
-                                    texture2d<float> scene [[ texture(0) ]],
-                                    texture2d<float> bloom [[ texture(1) ]]) {
-    const float4 base  = scene.sample(kVROPostSampler, in.texcoord);
-    const float4 added = bloom.sample(kVROPostSampler, in.texcoord);
-    return float4(base.rgb + added.rgb, base.a);
 }
 
 // ── Image-based lighting ──────────────────────────────────────────────────────

@@ -36,6 +36,8 @@
 #include "VRODriver.h"
 #include "VRORenderTarget.h"
 #include "VROMatrix4f.h"
+#include "VROMetalRasterState.h"
+#include "VROVertexBuffer.h"
 #include <memory>
 #include "VROGeometrySubstrateMetal.h"
 #include "VROMaterialSubstrateMetal.h"
@@ -44,7 +46,12 @@
 #include "VROVideoTextureCacheMetal.h"
 
 /*
- Driver for Metal.
+ The platform-neutral half of the Metal driver: device, queue and shader library, raster
+ state, and the geometry, material and texture substrates.
+
+ It is abstract. Frames, render targets, post-processing, text and sound depend on who
+ owns the drawable, so they stay pure virtual here and a host driver implements them.
+ VRODriverVisionOS does so for visionOS, and for macOS through VRODriverMetalOpenXR.
  */
 class VRODriverMetal : public VRODriver {
 
@@ -113,8 +120,9 @@ public:
     void didRenderFrame(const VROFrameTimer &, const VRORenderContext &) override {}
     void willRenderEye(const VRORenderContext &) override {}
     void didRenderEye(const VRORenderContext &) override {}
-    void pause() override { _paused = true; }
-    void resume() override { _paused = false; }
+    // The host's render loop stops and restarts the frames.
+    void pause() override {}
+    void resume() override {}
     void readGPUType() override { _gpuType = VROGPUType::Normal; }
     VROGPUType getGPUType() override { return _gpuType; }
     void readDisplayFramebuffer() override {}
@@ -122,87 +130,69 @@ public:
     void setActiveTextureUnit(int) override {}
     void bindTexture(int, int) override {}
     void bindTexture(int, int, int) override {}
-    // Recorded only. Nothing reads these yet, so the depth, stencil and colour mask calls do
-    // not change what is drawn: VROGeometrySubstrateMetal builds its depth-stencil and
-    // pipeline state from the material. Shadow and portal passes need them consumed there.
-    void setDepthWritingEnabled(bool enabled) override { _depthWriteEnabled = enabled; }
-    void setDepthReadingEnabled(bool enabled) override { _depthReadEnabled = enabled; }
-    void setStencilTestEnabled(bool enabled) override { _stencilTestEnabled = enabled; }
-    void setCullMode(VROCullMode cullMode) override {
-        if (!_activeEncoder) return;
-        [_activeEncoder setFrontFacingWinding:MTLWindingCounterClockwise];
-        switch (cullMode) {
-            case VROCullMode::None:  [_activeEncoder setCullMode:MTLCullModeNone]; break;
-            case VROCullMode::Back:  [_activeEncoder setCullMode:MTLCullModeBack]; break;
-            case VROCullMode::Front: [_activeEncoder setCullMode:MTLCullModeFront]; break;
-        }
+
+    // ── Raster state ──────────────────────────────────────────────────────────
+    //
+    // Recorded here and consumed when a draw is encoded: VROGeometrySubstrateMetal puts
+    // the blend mode and colour mask into its pipeline keys and calls applyRasterState()
+    // for the rest. Recording rather than issuing encoder commands also means the state
+    // survives a change of encoder, as it does in an OpenGL context.
+    void setDepthWritingEnabled(bool enabled) override { _rasterState.depthWriteEnabled = enabled; }
+    void setDepthReadingEnabled(bool enabled) override { _rasterState.depthReadEnabled = enabled; }
+    void setStencilTestEnabled(bool enabled) override { _rasterState.stencilTestEnabled = enabled; }
+    void setCullMode(VROCullMode cullMode) override { _rasterState.cullMode = cullMode; }
+    void setRenderTargetColorWritingMask(VROColorMask mask) override { _rasterState.renderTargetColorMask = mask; }
+    void setMaterialColorWritingMask(VROColorMask mask) override { _rasterState.materialColorMask = mask; }
+    void setBlendingMode(VROBlendMode mode) override { _rasterState.blendMode = mode; }
+    const VROMetalRasterState &getRasterState() const { return _rasterState; }
+
+    /*
+     The attachments of the pass being encoded: those of the bound render target, or the
+     formats set below while no target can report its own.
+     */
+    VROMetalTargetFormats getTargetFormats();
+
+    /*
+     Set culling, winding, depth-stencil state and stencil references on the encoder
+     for a draw into attachments of the given formats.
+     */
+    void applyRasterState(id <MTLRenderCommandEncoder> encoder, const VROMetalTargetFormats &formats);
+
+    /*
+     A depth-stencil state outside the recorded one, with no stencil test.
+     */
+    id <MTLDepthStencilState> getDepthStencilState(bool depthRead, bool depthWrite) {
+        return _depthStencilStates.get(_device, depthRead, depthWrite, nullptr);
     }
-    void setRenderTargetColorWritingMask(VROColorMask mask) override { _renderTargetColorMask = mask; }
-    void setMaterialColorWritingMask(VROColorMask mask) override { _materialColorMask = mask; }
-    void bindShader(std::shared_ptr<VROShaderProgram> program) override { _boundShader = program; }
-    void unbindShader() override { _boundShader.reset(); }
-    bool bindRenderTarget(std::shared_ptr<VRORenderTarget> target, VRORenderTargetUnbindOp unbindOp) override {
-        if (!target || _renderTarget == target) return false;
-        if (_renderTarget && unbindOp == VRORenderTargetUnbindOp::Invalidate) _renderTarget->invalidate();
-        target->bind();
-        _renderTarget = target;
-        return true;
-    }
-    void unbindRenderTarget() override {
-        _renderTarget.reset();
-        _activeEncoder = nil;
-    }
-    VROColorRenderingMode getColorRenderingMode() override { return _colorRenderingMode; }
+
+    // The shader is part of the pipeline state, which each draw sets.
+    void bindShader(std::shared_ptr<VROShaderProgram> program) override {}
+    void unbindShader() override {}
+
     void setHasSoftwareGammaPass(bool softwareGamma) override { _softwareGammaPass = softwareGamma; }
     bool hasSoftwareGammaPass() const override { return _softwareGammaPass; }
-    bool isBloomSupported() override { return _bloomSupported; }
-    std::shared_ptr<VRORenderTarget> newRenderTarget(VRORenderTargetType type, int numAttachments, int numImages,
-                                                     bool enableMipmaps, bool needsDepthStencil) override {
-        return nullptr;
-    }
-    std::shared_ptr<VROVertexBuffer> newVertexBuffer(std::shared_ptr<VROData> data) override {
-        return nullptr;
-    }
-    std::shared_ptr<VRORenderTarget> getDisplay() override { return nullptr; }
-    std::shared_ptr<VROImagePostProcess> newImagePostProcess(std::shared_ptr<VROShaderProgram> shader) override {
-        return nullptr;
-    }
+
     VROTextureSubstrate *newTextureSubstrate(VROTextureType type,
-                                              VROTextureFormat format,
-                                              VROTextureInternalFormat internalFormat, bool sRGB,
-                                              VROMipmapMode mipmapMode,
-                                              std::vector<std::shared_ptr<VROData>> &data,
-                                              int width, int height, std::vector<uint32_t> mipSizes,
-                                              VROWrapMode wrapS, VROWrapMode wrapT,
-                                              VROFilterMode minFilter, VROFilterMode magFilter, VROFilterMode mipFilter) override {
-        // The data constructor uploads one 2D image and aborts on any other type. Return
-        // no substrate instead of reading an empty vector or aborting on a cube map.
-        if (data.empty() || type != VROTextureType::Texture2D) {
-            return nullptr;
-        }
-        std::shared_ptr<VRODriver> self(static_cast<VRODriver *>(this), [](VRODriver *) {});
-        VROTextureSubstrateMetal *substrate =
-            new VROTextureSubstrateMetal(type, format, data.front(), width, height, self);
-        substrate->setSamplerModes(wrapS, wrapT, minFilter, magFilter, mipFilter);
-        return substrate;
-    }
-    std::shared_ptr<VROSound> newSound(std::shared_ptr<VROSoundData> data, VROSoundType type) override { return nullptr; }
-    std::shared_ptr<VROAudioPlayer> newAudioPlayer(std::shared_ptr<VROSoundData> data) override { return nullptr; }
-    std::shared_ptr<VROTypefaceCollection> newTypefaceCollection(std::string typefaces, int size, VROFontStyle style, VROFontWeight weight) override {
-        return nullptr;
-    }
-    void setSoundRoom(float sizeX, float sizeY, float sizeZ, std::string wallMaterial,
-                      std::string ceilingMaterial, std::string floorMaterial) override {}
-    void setBlendingMode(VROBlendMode mode) override {}
+                                             VROTextureFormat format,
+                                             VROTextureInternalFormat internalFormat, bool sRGB,
+                                             VROMipmapMode mipmapMode,
+                                             std::vector<std::shared_ptr<VROData>> &data,
+                                             int width, int height, std::vector<uint32_t> mipSizes,
+                                             VROWrapMode wrapS, VROWrapMode wrapT,
+                                             VROFilterMode minFilter, VROFilterMode magFilter,
+                                             VROFilterMode mipFilter) override;
+
+    std::shared_ptr<VROVertexBuffer> newVertexBuffer(std::shared_ptr<VROData> data) override;
+    std::shared_ptr<VROVertexBuffer> newVertexBuffer(std::shared_ptr<VROData> data,
+                                                     VROVertexBufferUsage usage) override;
+
     std::shared_ptr<VROFrameScheduler> getFrameScheduler() override { return _scheduler; }
+    // Callers use this to share an EGL or EAGL context. Metal has none: resources belong
+    // to the device, which getDevice() returns.
     void *getGraphicsContext() override { return nullptr; }
 
-    void setRenderTarget(std::shared_ptr<VRORenderTarget> renderTarget) {
-        _renderTarget = renderTarget;
-    }
-
     // ── Metal pixel format / sample count ─────────────────────────────────────
-    // Set by VRODriverVisionOS (or VROViewMetal) before the first frame.
+    // Those of the display pass, set by the host before it opens one.
 
     void setColorPixelFormat(MTLPixelFormat format) { _colorPixelFormat = format; }
     MTLPixelFormat getColorPixelFormat() const { return _colorPixelFormat; }
@@ -210,9 +200,7 @@ public:
     void setDepthPixelFormat(MTLPixelFormat format) { _depthPixelFormat = format; }
     MTLPixelFormat getDepthPixelFormat() const { return _depthPixelFormat; }
 
-    // Stencil pixel format — MTLPixelFormatInvalid (0) when there is no stencil
-    // attachment (e.g. visionOS POC).  Set to a combined depth+stencil format
-    // (e.g. MTLPixelFormatDepth32Float_Stencil8) on platforms that use stencil.
+    // MTLPixelFormatInvalid when the display pass has no stencil attachment.
     void setStencilPixelFormat(MTLPixelFormat format) { _stencilPixelFormat = format; }
     MTLPixelFormat getStencilPixelFormat() const { return _stencilPixelFormat; }
 
@@ -254,10 +242,6 @@ public:
         return library;
     }
 
-    std::shared_ptr<VRORenderTarget> getRenderTarget() override {
-        return _renderTarget;
-    }
-
     // ── VRODriver substrate factories ─────────────────────────────────────────
 
     VROGeometrySubstrate *newGeometrySubstrate(const VROGeometry &geometry) override {
@@ -268,30 +252,8 @@ public:
         return new VROMaterialSubstrateMetal(material, *this);
     }
 
-    // Non-virtual helpers used by iOS VROViewMetal (not the VRODriver virtual overload).
-    VROTextureSubstrate *newTextureSubstrateMetal(VROTextureType type, std::vector<std::shared_ptr<VROImage>> &images) {
-        std::shared_ptr<VRODriver> self(static_cast<VRODriver *>(this), [](VRODriver *) {});
-        return new VROTextureSubstrateMetal(type, images, self);
-    }
-
-    VROTextureSubstrate *newTextureSubstrateMetal(VROTextureType type, VROTextureFormat format,
-                                                  std::shared_ptr<VROData> data, int width, int height) {
-        std::shared_ptr<VRODriver> self(static_cast<VRODriver *>(this), [](VRODriver *) {});
-        return new VROTextureSubstrateMetal(type, format, data, width, height, self);
-    }
-
     std::shared_ptr<VROVideoTextureCache> newVideoTextureCache() override {
         return std::make_shared<VROVideoTextureCacheMetal>(_device);
-    }
-
-    // Sound / audio / typeface — no-op in the Metal base driver.
-    // iOS callers use VRODriverOpenGLiOS; visionOS callers override in VRODriverVisionOS.
-
-    std::shared_ptr<VROSound> newSound(std::string resource, VROResourceType resourceType, VROSoundType type) override {
-        return nullptr;
-    }
-    std::shared_ptr<VROAudioPlayer> newAudioPlayer(std::string path, bool isLocal) override {
-        return nullptr;
     }
 
 private:
@@ -314,18 +276,11 @@ private:
     int _sampleCount;
     id <MTLRenderCommandEncoder> _activeEncoder;
 
-    std::shared_ptr<VRORenderTarget> _renderTarget;
+    VROMetalRasterState _rasterState;
+    VROMetalDepthStencilCache _depthStencilStates;
+
     VROGPUType _gpuType = VROGPUType::Normal;
-    VROColorRenderingMode _colorRenderingMode = VROColorRenderingMode::NonLinear;
-    bool _paused = false;
-    bool _depthWriteEnabled = true;
-    bool _depthReadEnabled = true;
-    bool _stencilTestEnabled = false;
     bool _softwareGammaPass = false;
-    bool _bloomSupported = false;
-    VROColorMask _renderTargetColorMask = VROColorMaskAll;
-    VROColorMask _materialColorMask = VROColorMaskAll;
-    std::shared_ptr<VROShaderProgram> _boundShader;
 
 };
 

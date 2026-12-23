@@ -3,15 +3,9 @@
 //
 // Concrete VRODriver implementation for visionOS / CompositorServices.
 //
-// Extends VRODriverMetal and provides no-op or minimal implementations for all
-// remaining pure-virtual VRODriver methods.  Critical overrides:
-//   • getDisplay()        — returns _displayTarget (VRORenderTargetMetal)
-//   • bindRenderTarget()  — no-op (encoder managed externally by Swift)
-//   • setCullMode()       — forwards to the active MTLRenderCommandEncoder
-//   • setBlendingMode()   — no-op (blend state is baked into pipeline objects)
-//   • getColorRenderingMode() — NonLinear (avoids HDR path in VROChoreographer)
-//   • newRenderTarget()   — returns a stub VRORenderTargetMetal
-//   • newTextureSubstrate()  — delegates to VROTextureSubstrateMetal
+// Extends VRODriverMetal, which has the device, the raster state and the substrates, with
+// what depends on who owns the drawable: render targets and their encoders, post-processing,
+// text and sound. VRODriverMetalOpenXR derives from it to run the same renderer on macOS.
 
 #ifndef VRODriverVisionOS_h
 #define VRODriverVisionOS_h
@@ -23,10 +17,7 @@
 #include "VROMetalRenderPassHost.h"
 #include "VROMetalFrameTimer.h"
 #include "VRORenderTargetMetal.h"
-#include "VROTextureSubstrateMetal.h"
 #include "VROMaterial.h"
-#include "VROVertexBuffer.h"
-#include "VROFrameScheduler.h"
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <memory>
@@ -35,16 +26,9 @@
 #include <string>
 #include <cstdint>
 
-// CPU-only vertex buffer: holds VROData for CPU-side operations (e.g. processTangent).
-// hydrate() is a no-op because VROGeometrySubstrateMetal creates its own MTLBuffer.
 class VROTypeface;
 class VROSoundEngineApple;
-
-class VROVertexBufferCPU final : public VROVertexBuffer {
-public:
-    explicit VROVertexBufferCPU(std::shared_ptr<VROData> data) : VROVertexBuffer(data) {}
-    void hydrate() override {}
-};
+class VROMetalPostProcess;
 
 class VRODriverVisionOS : public VRODriverMetal,
                           public VROMetalRenderPassHost,
@@ -102,7 +86,9 @@ public:
     /// CompositorServices aborts the process from cp_drawable_encode_present if the command
     /// buffer it is handed still has one, so the immersive render loop checks this before
     /// presenting rather than finding out as __BUG_IN_CLIENT__.
-    bool hasOpenEncoder() const { return _openEncoder != nil; }
+    bool hasOpenEncoder() const override { return _openEncoder != nil; }
+    void resumeBoundTarget() override;
+    void copyByDrawing(id <MTLTexture> source, MTLRenderPassDescriptor *pass, bool flipY) override;
     VROMetalFrameTimer *getFrameTimer() override { return _frameTimer.get(); }
 
     /*
@@ -113,11 +99,6 @@ public:
     VROMetalFrameTimer *getFrameTimerForBridge() { return _frameTimer.get(); }
 
     // ── VRODriver pure-virtual overrides ─────────────────────────────────────
-
-    // Frame lifecycle, GPU identity, and GL compatibility entry points inherit
-    // the Metal driver's implementations. The CompositorServices host owns the frame.
-    // Culling is applied to the active encoder there. Depth, stencil, colour mask and
-    // shader calls are only recorded and do not affect drawing yet.
 
     // Render target management
     bool bindRenderTarget(std::shared_ptr<VRORenderTarget> target,
@@ -144,37 +125,11 @@ public:
     }
 
     // Bloom: the lighting shaders write the bloom buffer to a third colour attachment,
-    // VROGaussianBlurRenderPass has a Metal implementation, and the additive blend the
-    // choreographer asks for is resolved to post_additive_blend by newImagePostProcess.
+    // and VROGaussianBlurRenderPass has a Metal implementation.
     bool isBloomSupported()     override { return true; }
 
-    // Blend mode is baked per-pipeline in VROGeometrySubstrateMetal from the material;
-    // the inherited setBlendingMode is a no-op.
-
-    // Texture substrate — bridge to VROTextureSubstrateMetal
-    VROTextureSubstrate *newTextureSubstrate(VROTextureType type,
-                                             VROTextureFormat format,
-                                             VROTextureInternalFormat internalFormat,
-                                             bool sRGB,
-                                             VROMipmapMode mipmapMode,
-                                             std::vector<std::shared_ptr<VROData>> &data,
-                                             int width, int height,
-                                             std::vector<uint32_t> mipSizes,
-                                             VROWrapMode wrapS, VROWrapMode wrapT,
-                                             VROFilterMode minFilter,
-                                             VROFilterMode magFilter,
-                                             VROFilterMode mipFilter) override;
-
-    // CPU-backed vertex buffer for processTangent and VROGeometrySubstrateMetal.
-    // The Metal substrate reads getData() to create its own MTLBuffer; hydrate() is a no-op.
-    std::shared_ptr<VROVertexBuffer> newVertexBuffer(std::shared_ptr<VROData> data) override {
-        return std::make_shared<VROVertexBufferCPU>(data);
-    }
-
     /*
-     Shared render passes build a full-screen effect by handing over a GLSL
-     VROShaderProgram. On visionOS VROImageShaderProgram::create resolves the effect to a
-     named MSL function and stores it as the program's name, which this reads.
+     A full-screen effect that shared code wrote in GLSL, translated to MSL and compiled.
      */
     std::shared_ptr<VROImagePostProcess> newImagePostProcess(std::shared_ptr<VROShaderProgram> program) override;
 
@@ -182,7 +137,7 @@ public:
      A full-screen post-process running the named fragment function from Shaders.metal.
      Returns null if the function is missing.
      */
-    std::shared_ptr<VROImagePostProcess> newMetalPostProcess(const std::string &fragmentFunction);
+    std::shared_ptr<VROMetalPostProcess> newMetalPostProcess(const std::string &fragmentFunction);
 
     // Sound: VROSounds and one-shots play through VROSoundEngineApple, the players are
     // the iOS ones. The frame and pause hooks are overridden only for the sound engine.
@@ -216,16 +171,10 @@ public:
         return _freetype;
     }
 
-    std::shared_ptr<VROFrameScheduler> getFrameScheduler() override { return _frameScheduler; }
-
-    // Raw graphics context — not applicable
-    void *getGraphicsContext() override { return nullptr; }
-
 private:
     const std::shared_ptr<VROSoundEngineApple> _soundEngine;
     std::shared_ptr<VRORenderTargetMetal> _displayTarget;
     std::shared_ptr<VRORenderTarget> _boundTarget;
-    std::shared_ptr<VROFrameScheduler> _frameScheduler = std::make_shared<VROFrameScheduler>();
 
     // The frame's command buffer, owned by the Swift render loop.
     id <MTLCommandBuffer> _frameCommandBuffer = nil;
@@ -246,11 +195,9 @@ private:
     std::vector<uint8_t> _fallbackUniformBytes;
     int _fallbackUniformIndex = -1;
 
-    // Library used for post-process shaders. Normally the driver's precompiled
-    // default.metallib; compiled from the bundled shader source when the host app
-    // ships no metallib of its own.
-    id <MTLLibrary> postProcessLibrary();
-    id <MTLLibrary> _postProcessLibrary = nil;
+    // The effects behind copyByDrawing, built on first use.
+    std::shared_ptr<VROMetalPostProcess> _copyColor;
+    std::shared_ptr<VROMetalPostProcess> _copyDepth;
 };
 
 #endif  // VRO_METAL

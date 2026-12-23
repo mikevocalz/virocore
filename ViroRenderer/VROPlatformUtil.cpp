@@ -440,7 +440,10 @@ void VROPlatformDispatchAsyncBackground(std::function<void()> fcn) {
 NSURLSessionDataTask *downloadDataWithURLSynchronous(NSURL *url,
                                                      void (^completionBlock)(NSData *data, NSError *error)) {
     
+    // Without a VROViewScene there is no context, as in VROPlatformDispatchAsyncBackground.
     VRORenderingThreadContext *context = VROPlatformGetRenderingThreadContext();
+    dispatch_queue_t queue = context ? context->backgroundQueue
+                                     : dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
     
     NSURLSessionConfiguration *sessionConfig = [NSURLSessionConfiguration defaultSessionConfiguration];
@@ -449,7 +452,7 @@ NSURLSessionDataTask *downloadDataWithURLSynchronous(NSURL *url,
     NSURLSession *downloadSession = [NSURLSession sessionWithConfiguration: sessionConfig];
     NSURLSessionDataTask *downloadTask = [downloadSession dataTaskWithURL:url
                                                         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-                                                            dispatch_async(context->backgroundQueue, ^{
+                                                            dispatch_async(queue, ^{
                                                                 // Ensure the context is transferred over to the background thread
                                                                 //VROPlatformSetOpenGLContext(context);
                                                                 completionBlock(data, error);

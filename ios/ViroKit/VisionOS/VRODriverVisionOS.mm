@@ -6,15 +6,15 @@
 
 #include "VRORenderTargetMetal.h"
 #include "VROMetalPostProcess.h"
+#include "VROMetalShaderTranslator.h"
+#include "VROShaderModifier.h"
 #include "VROShaderProgram.h"
 #include "VROTypefaceiOS.h"
 #include "VROTypefaceCollection.h"
 #include "VROStringUtil.h"
-#include "VROTextureSubstrateMetal.h"
 #include "VROLog.h"
 #include "VROLight.h"
 #include "VROSharedStructures.h"
-#include "VROData.h"
 #include "VROAudioPlayeriOS.h"
 #include "VROAudioPlayerStreamiOS.h"
 #include "VROSoundApple.h"
@@ -137,11 +137,60 @@ bool VRODriverVisionOS::bindRenderTarget(std::shared_ptr<VRORenderTarget> target
     // rendered one after another into the same target.
     VRORenderTargetMetal *metalTarget = dynamic_cast<VRORenderTargetMetal *>(target.get());
     if (_boundTarget == target && !(metalTarget && metalTarget->needsRebind())) {
+        if (!_openEncoder) {
+            resumeBoundTarget();
+        }
         return false;
     }
+    std::shared_ptr<VRORenderTarget> previous = _boundTarget;
     target->bind();
     _boundTarget = target;
+    if (unbindOp == VRORenderTargetUnbindOp::CopyStencilAndInvalidate && previous && previous != target) {
+        previous->blitStencil(target, false, getRenderPassDriver());
+    }
     return true;
+}
+
+void VRODriverVisionOS::resumeBoundTarget() {
+    if (VRORenderTargetMetal *target = dynamic_cast<VRORenderTargetMetal *>(_boundTarget.get())) {
+        target->resume();
+    }
+}
+
+void VRODriverVisionOS::copyByDrawing(id <MTLTexture> source, MTLRenderPassDescriptor *pass, bool flipY) {
+    const bool copiesColor = pass.colorAttachments[0].texture != nil;
+    std::shared_ptr<VROMetalPostProcess> &effect = copiesColor ? _copyColor : _copyDepth;
+    if (!effect) {
+        effect = newMetalPostProcess(copiesColor ? "post_blit" : "post_copy_depth");
+    }
+    if (!_frameCommandBuffer || !effect) {
+        pwarn("Cannot copy a render target: %s", _frameCommandBuffer ? "the copy shader is missing"
+                                                                     : "no frame is being drawn");
+        return;
+    }
+
+    VROMetalTargetFormats formats;
+    if (copiesColor) {
+        formats.colorAttachmentCount = 1;
+        formats.color = pass.colorAttachments[0].texture.pixelFormat;
+        formats.sampleCount = (int)pass.colorAttachments[0].texture.sampleCount;
+    } else {
+        formats.depth = pass.depthAttachment.texture.pixelFormat;
+        if (pass.stencilAttachment.texture) {
+            formats.stencil = pass.stencilAttachment.texture.pixelFormat;
+        }
+    }
+
+    const bool interrupted = _openEncoder != nil;
+    endActiveEncoder();
+    id <MTLRenderCommandEncoder> encoder = [_frameCommandBuffer renderCommandEncoderWithDescriptor:pass];
+    [encoder setDepthStencilState:getDepthStencilState(false, !copiesColor)];
+    effect->setVerticalFlip(flipY);
+    effect->encode({ source }, formats, encoder);
+    [encoder endEncoding];
+    if (interrupted) {
+        resumeBoundTarget();
+    }
 }
 
 void VRODriverVisionOS::unbindRenderTarget() {
@@ -163,90 +212,74 @@ std::shared_ptr<VRORenderTarget> VRODriverVisionOS::newRenderTarget(
 
 // ── Post-process ──────────────────────────────────────────────────────────────
 
-id <MTLLibrary> VRODriverVisionOS::postProcessLibrary() {
-    if (_postProcessLibrary) {
-        return _postProcessLibrary;
+// The fragment function that runs the Image modifiers of a program. GLSL puts the origin of
+// textures and of gl_FragCoord at the bottom left, Metal at the top left; the effects are
+// written for the former, so coordinates are flipped going in and again when sampling.
+static std::string imageEffectSource(const VROShaderProgram &program, const VROMetalShaderTranslator &translator) {
+    std::string parameters, locals, body;
+    int index = 0;
+    for (const std::string &name : program.getSamplers()) {
+        parameters += ",\n    texture2d<float> " + name + "_input [[ texture(" + std::to_string(index++) + ") ]]";
+        locals += "    const VROImageInput " + name + " = { " + name + "_input };\n" +
+                  "    constexpr sampler " + name + "_sampler(coord::normalized, filter::linear, address::clamp_to_edge);\n";
     }
-    id <MTLLibrary> library = getLibrary();
-    if (library) {
-        _postProcessLibrary = [library retain];
-        return _postProcessLibrary;
+    if (!program.getSamplers().empty()) {
+        locals += "    const float4 gl_FragCoord = float4(in.position.x, " +
+                  std::string("float(") + program.getSamplers().front() + "_input.get_height()) - in.position.y, "
+                  "in.position.zw);\n";
     }
-    // No precompiled metallib in the bundle (the common case when ViroKit ships as a
-    // static library and the host app does not compile Shaders.metal). Fall back to
-    // the shader source staged alongside it.
-    const std::string &source = getLibrarySource();
-    if (source.empty()) {
-        pinfo("VRODriverVisionOS: no Metal library and no shader source — post-processing unavailable");
-        return nil;
+    for (const std::shared_ptr<VROShaderModifier> &modifier : program.getModifiers()) {
+        std::string code = translator.translate(modifier, "_custom");
+        VROStringUtil::replaceAll(code, "return;", "return frag_color;");
+        body += code;
     }
-    NSError *error = nil;
-    _postProcessLibrary =
-        [[getDevice() newLibraryWithSource:[NSString stringWithUTF8String:source.c_str()]
-                                  options:nil
-                                    error:&error] retain];
-    if (!_postProcessLibrary) {
-        pinfo("VRODriverVisionOS: post-process library compile failed: %s",
-              error ? [[error localizedDescription] UTF8String] : "unknown");
-    }
-    return _postProcessLibrary;
+    return std::string("#include <metal_stdlib>\nusing namespace metal;\n") +
+        VROMetalShaderTranslator::supportSource() + R"MSL(
+struct VROImageInput {
+    texture2d<float> image;
+};
+static float4 VROTexture(VROImageInput source, sampler source_sampler, float2 uv) {
+    return source.image.sample(source_sampler, float2(uv.x, 1.0 - uv.y));
+}
+static int2 VROTextureSize(VROImageInput source, int lod) {
+    return VROTextureSize(source.image, lod);
+}
+struct VROCustomUniforms {
+    float4 slots[)MSL" + std::to_string(VROMetalShaderTranslator::kUniformSlots) + R"MSL(];
+};
+struct VROPostProcessVertexOut {
+    float4 position [[ position ]];
+    float2 texcoord;
+};
+fragment float4 image_effect(VROPostProcessVertexOut in [[ stage_in ]],
+    constant VROCustomUniforms &_custom [[ buffer(0) ]])MSL" + parameters + ") {\n" +
+        "    const float2 v_texcoord = float2(in.texcoord.x, 1.0 - in.texcoord.y);\n" +
+        "    float4 frag_color = float4(0.0);\n" + locals + body + "\n    return frag_color;\n}\n";
 }
 
 std::shared_ptr<VROImagePostProcess> VRODriverVisionOS::newImagePostProcess(
     std::shared_ptr<VROShaderProgram> program)
 {
-    if (!program || program->getName().empty()) {
-        pinfo("VRODriverVisionOS: newImagePostProcess called with no resolved MSL function");
-        return nullptr;
-    }
-    return newMetalPostProcess(program->getName());
+    std::shared_ptr<VROMetalShaderTranslator> translator =
+        std::make_shared<VROMetalShaderTranslator>(program->getModifiers());
+    id <MTLLibrary> library = newLibraryWithSource(imageEffectSource(*program, *translator));
+    id <MTLFunction> fragmentFunction = [library newFunctionWithName:@"image_effect"];
+    // Without the function (the compile error is logged) the effect draws nothing.
+    std::shared_ptr<VROImagePostProcess> effect = std::make_shared<VROMetalPostProcess>(
+        getDevice(), VROMaterialSubstrateMetal::getPooledFunction("post_process_vertex", getLibrary()),
+        fragmentFunction, translator);
+    [fragmentFunction release];
+    [library release];
+    return effect;
 }
 
-std::shared_ptr<VROImagePostProcess> VRODriverVisionOS::newMetalPostProcess(
+std::shared_ptr<VROMetalPostProcess> VRODriverVisionOS::newMetalPostProcess(
     const std::string &fragmentFunction)
 {
-    std::shared_ptr<VROMetalPostProcess> postProcess =
-        std::make_shared<VROMetalPostProcess>(getDevice(), postProcessLibrary(),
-                                              fragmentFunction, this);
-    if (!postProcess->isValid()) {
-        return nullptr;
-    }
-    return postProcess;
-}
-
-// ── Texture substrate ─────────────────────────────────────────────────────────
-
-VROTextureSubstrate *VRODriverVisionOS::newTextureSubstrate(
-    VROTextureType type,
-    VROTextureFormat format,
-    VROTextureInternalFormat internalFormat,
-    bool sRGB,
-    VROMipmapMode mipmapMode,
-    std::vector<std::shared_ptr<VROData>> &data,
-    int width, int height,
-    std::vector<uint32_t> mipSizes,
-    VROWrapMode wrapS, VROWrapMode wrapT,
-    VROFilterMode minFilter, VROFilterMode magFilter, VROFilterMode mipFilter)
-{
-    if (data.empty() || !data[0]) {
-        pinfo("VRODriverVisionOS: newTextureSubstrate called with no data");
-        return nullptr;
-    }
-    // Use the first mip level.  VROTextureSubstrateMetal will upload the raw
-    // bytes to a Metal texture with the specified dimensions.
-    // shared_from_this() returns shared_ptr<VRODriverVisionOS>; upcast to VRODriver
-    // before passing so the lvalue reference binds correctly.
-    //
-    // sRGB is passed through: this driver shades in linear space (see
-    // getColorRenderingMode) into a *_sRGB drawable that encodes on write, so an
-    // sRGB colour texture has to decode on sample. Without it the texture's
-    // already-encoded values were encoded a second time and came out washed out.
-    std::shared_ptr<VRODriver> driverPtr = std::static_pointer_cast<VRODriver>(shared_from_this());
-    VROTextureSubstrateMetal *substrate =
-        new VROTextureSubstrateMetal(type, format, data[0], width, height, driverPtr, sRGB);
-    // The texture's own wrap and filter modes, as GL applies them.
-    substrate->setSamplerModes(wrapS, wrapT, minFilter, magFilter, mipFilter);
-    return substrate;
+    std::shared_ptr<VROMetalPostProcess> postProcess = std::make_shared<VROMetalPostProcess>(
+        getDevice(), VROMaterialSubstrateMetal::getPooledFunction("post_process_vertex", getLibrary()),
+        VROMaterialSubstrateMetal::getPooledFunction(fragmentFunction, getLibrary()));
+    return postProcess->isValid() ? postProcess : nullptr;
 }
 
 // ── Typeface ──────────────────────────────────────────────────────────────────

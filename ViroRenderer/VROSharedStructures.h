@@ -91,6 +91,11 @@ typedef struct {
     // 0 otherwise; bloom_threshold is negative when the material contributes no bloom.
     float            tone_mapping_mask;
     float            bloom_threshold;
+    float            post_process_mask;
+
+    // Fragments with less alpha are discarded. Zero unless the material's transparency
+    // mode is Mask.
+    float            alpha_cutoff;
 
     // glTF KHR_texture_transform, applied to the texture coordinates in the vertex
     // stage (identity when the material has none), and the emissive colour the PBR
