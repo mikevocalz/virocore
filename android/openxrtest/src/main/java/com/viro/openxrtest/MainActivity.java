@@ -49,14 +49,16 @@ import java.util.Arrays;
  *   Hover          → node turns yellow, back to original on exit
  *
  * M3 checks (hand tracking):
- *   Right pinch → source=1 click on cyan sphere (right aim ray)
- *   Left pinch  → source=4 click on cyan sphere (left aim ray)
- *   Grab        → onClickState CLICK_DOWN/UP logged with source
+ *   Right pinch → source=14 click on cyan sphere (right hand ray)
+ *   Left pinch  → source=13 click on cyan sphere (left hand ray)
+ *   Grab        → CLICK_DOWN/UP logged with source=15 (left) or 16 (right)
+ *   Pressed targets are white; a cancelled press leaves the target magenta
+ *   Pinch and move  → the cyan sphere follows the hand
  *
  * Pass criteria:
  *   All logcat lines "M2-CLICK source=X" fire for each button/grip
  *   Hover lines "M2-HOVER" appear when ray enters/exits node
- *   M3 pinch fires "M2-CLICK source=1" (right) or "M2-CLICK source=4" (left)
+ *   M3 pinch fires "M2-CLICK source=14" (right) or "M2-CLICK source=13" (left)
  */
 public class MainActivity extends Activity {
 
@@ -71,6 +73,10 @@ public class MainActivity extends Activity {
     private static final int SRC_Y_BUTTON       = 7;
     private static final int SRC_LEFT_GRIP      = 8;
     private static final int SRC_RIGHT_GRIP     = 9;
+    private static final int SRC_LEFT_HAND      = 13;
+    private static final int SRC_RIGHT_HAND     = 14;
+    private static final int SRC_LEFT_HAND_GRAB = 15;
+    private static final int SRC_RIGHT_HAND_GRAB = 16;
 
     private ViroViewOpenXR mViroView;
 
@@ -227,10 +233,9 @@ public class MainActivity extends Activity {
                 new Vector(1.8f, 0.2f, -1.5f), Color.rgb(0, 150, 255));    // cyan-blue
 
         // ── [M3] Hand-tracking pinch/grab target (cyan sphere) ────────────────
-        // Aim either hand ray at this sphere and pinch (index strength ≥ 0.7).
-        // Right-hand pinch → M2-CLICK source=1
-        // Left-hand pinch  → M2-CLICK source=4
-        // Grab (fist)      → M2-STATE CLICK_DOWN/CLICK_UP source=1 or 4
+        // Aim either hand ray at this sphere and pinch, or drag it while pinched.
+        // Left-hand pinch  → M2-CLICK source=13, right-hand pinch → source=14
+        // Left-hand grab   → M2-STATE CLICK_DOWN/CLICK_UP source=15, right → 16
         Sphere handSphere = new Sphere(0.18f);
         Material handMat = new Material();
         handMat.setDiffuseColor(Color.CYAN);
@@ -244,6 +249,8 @@ public class MainActivity extends Activity {
         handNode.setPosition(new Vector(0f, 0.8f, -1.2f));
         attachListeners(handNode, "HAND-PINCH-TARGET",
                 handMat, Color.CYAN, Color.YELLOW);
+        // A node is draggable only with a drag listener; the renderer moves it.
+        handNode.setDragListener((source, n, world, local) -> { });
         scene.getRootNode().addChildNode(handNode);
 
         mViroView.setScene(scene);
@@ -283,11 +290,19 @@ public class MainActivity extends Activity {
 
             @Override
             public void onClickState(int source, Node n, ClickState state, Vector location) {
+                // White while held. A release without a location was cancelled (tracking
+                // loss, system gesture) or ended off the target: magenta, and no click.
+                if (state == ClickState.CLICK_DOWN) {
+                    mat.setDiffuseColor(Color.WHITE);
+                } else if (state == ClickState.CLICK_UP) {
+                    mat.setDiffuseColor(location == null ? Color.MAGENTA : hoverColor);
+                }
                 if (state != ClickState.CLICKED) {
                     Log.i(TAG, "M2-STATE " + state.name()
                             + " source=" + source
                             + " label=" + label
-                            + " src=" + sourceLabel(source));
+                            + " src=" + sourceLabel(source)
+                            + (location == null ? " NO-LOCATION" : ""));
                 }
             }
         });
@@ -312,6 +327,10 @@ public class MainActivity extends Activity {
             case SRC_Y_BUTTON:      return "Y_BUTTON";
             case SRC_LEFT_GRIP:     return "LEFT_GRIP";
             case SRC_RIGHT_GRIP:    return "RIGHT_GRIP";
+            case SRC_LEFT_HAND:     return "LEFT_HAND_PINCH";
+            case SRC_RIGHT_HAND:    return "RIGHT_HAND_PINCH";
+            case SRC_LEFT_HAND_GRAB:  return "LEFT_HAND_GRAB";
+            case SRC_RIGHT_HAND_GRAB: return "RIGHT_HAND_GRAB";
             default:                return "UNKNOWN(" + source + ")";
         }
     }

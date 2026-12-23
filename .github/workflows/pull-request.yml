@@ -27,6 +27,15 @@ jobs:
         run: |
           ./gradlew :viroreact:assembleDebug
         working-directory: ./android
+      - name: Assemble the OpenXR headset test app
+        run: ./gradlew :openxrtest:assembleDebug
+        working-directory: ./android
+      - name: Upload the OpenXR headset test app
+        uses: actions/upload-artifact@v4.6.0
+        with:
+          name: openxrtest-debug-apk
+          path: ./android/openxrtest/build/outputs/apk/debug/openxrtest-debug.apk
+          if-no-files-found: error
       - name: Upload result ViroCore
         uses: actions/upload-artifact@v4.6.0
         with:
