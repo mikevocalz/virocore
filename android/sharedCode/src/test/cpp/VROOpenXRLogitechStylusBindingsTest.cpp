@@ -43,6 +43,7 @@ int main() {
         actual.insert({paths.at(binding.binding), binding.action});
     }
 
+    assert(actual.size() == 24);
     const char *hands[] = {"/user/hand/left", "/user/hand/right"};
     for (int i = 0; i < 2; ++i) {
         const std::string hand = hands[i];

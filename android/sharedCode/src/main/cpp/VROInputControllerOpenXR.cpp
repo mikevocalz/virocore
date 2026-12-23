@@ -437,16 +437,18 @@ bool VROInputControllerOpenXR::createActionSet(XrInstance instance, XrSession se
         const auto stylusBindings = VROOpenXRLogitechStylusBindings(true, stylusActions, makePath);
         const auto usableStylusBindings = resolvedBindings(stylusBindings.data(),
             static_cast<uint32_t>(stylusBindings.size()));
-        XrInteractionProfileSuggestedBinding stylusInfo = {XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-        stylusInfo.interactionProfile = _logitechStylusProfilePath;
-        stylusInfo.countSuggestedBindings = static_cast<uint32_t>(usableStylusBindings.size());
-        stylusInfo.suggestedBindings = usableStylusBindings.data();
-        const XrResult stylusResult = xrSuggestInteractionProfileBindings(instance, &stylusInfo);
-        if (XR_FAILED(stylusResult)) {
-            ALOGW("MX Ink interaction profile suggestion rejected: %d", stylusResult);
-        } else {
-            ALOGI("MX Ink interaction profile bindings suggested (%u paths)",
-                  stylusInfo.countSuggestedBindings);
+        if (!usableStylusBindings.empty()) {
+            XrInteractionProfileSuggestedBinding stylusInfo = {XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+            stylusInfo.interactionProfile = _logitechStylusProfilePath;
+            stylusInfo.countSuggestedBindings = static_cast<uint32_t>(usableStylusBindings.size());
+            stylusInfo.suggestedBindings = usableStylusBindings.data();
+            const XrResult stylusResult = xrSuggestInteractionProfileBindings(instance, &stylusInfo);
+            if (XR_FAILED(stylusResult)) {
+                ALOGW("MX Ink interaction profile suggestion rejected: %d", stylusResult);
+            } else {
+                ALOGI("MX Ink interaction profile bindings suggested (%u paths)",
+                      stylusInfo.countSuggestedBindings);
+            }
         }
     }
 

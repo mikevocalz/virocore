@@ -8,18 +8,18 @@ static constexpr const char *kVROOpenXRLogitechStylusProfile =
     "/interaction_profiles/logitech/mx_ink_stylus_logitech";
 
 struct VROOpenXRLogitechStylusActions {
-    XrAction aim[2]{};
-    XrAction grip[2]{};
-    XrAction tipPose[2]{};
-    XrAction tipForce[2]{};
-    XrAction middleForce[2]{};
-    XrAction frontClick[2]{};
-    XrAction frontDoubleTap[2]{};
-    XrAction backClick[2]{};
-    XrAction backDoubleTap[2]{};
-    XrAction systemClick[2]{};
-    XrAction docked[2]{};
-    XrAction haptic[2]{};
+    XrAction aim[2];
+    XrAction grip[2];
+    XrAction tipPose[2];
+    XrAction tipForce[2];
+    XrAction middleForce[2];
+    XrAction frontClick[2];
+    XrAction frontDoubleTap[2];
+    XrAction backClick[2];
+    XrAction backDoubleTap[2];
+    XrAction systemClick[2];
+    XrAction docked[2];
+    XrAction haptic[2];
 };
 
 template <typename MakePath>
