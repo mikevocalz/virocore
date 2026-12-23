@@ -8,7 +8,9 @@
 #include "VROOpenXRLogitechStylusBindings.h"
 #include "VROInputButtonState.h"
 #include "VROOpenXRSimpleControllerBindings.h"
+#include <algorithm>
 #include <cmath>
+#include <string>
 #include <cstdio>
 #include <cstring>
 #include "VROLog.h"

@@ -603,8 +603,11 @@ private:
     // the Java array (a global ref) and the method id are made once on the
     // render thread and reused, so a reported frame allocates nothing.
     VROHandJointsOpenXR _handJoints;
+    bool _logitechStylusAvailable = false;
     std::atomic<bool> _spatialStylusEnabled { false };
     jfloatArray _spatialStylusArray = nullptr;
+    jmethodID _onSpatialStylusMethod = nullptr;
+    bool _lastSpatialStylusActive = false;
     jmethodID _onSpatialStylusMethod = nullptr;
     bool _lastSpatialStylusActive = false;
     std::atomic<bool>   _handJointsEnabled { false };

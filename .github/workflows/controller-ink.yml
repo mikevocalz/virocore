@@ -13,6 +13,14 @@ jobs:
         run: |
           c++ -std=c++14 -Wall -Wextra -Werror tests/drag_sample_policy_test.cpp -o /tmp/drag-sample-test
           /tmp/drag-sample-test
+      - name: Verify Logitech MX Ink OpenXR profile bindings
+        run: |
+          c++ -std=c++14 -Wall -Wextra -Werror \
+            -I android/sharedCode/src/main/cpp \
+            -I android/sharedCode/src/main/cpp/include \
+            android/sharedCode/src/test/cpp/VROOpenXRLogitechStylusBindingsTest.cpp \
+            -o /tmp/mx-ink-bindings-test
+          /tmp/mx-ink-bindings-test
   renderer-release:
     runs-on: ubuntu-latest
     timeout-minutes: 45

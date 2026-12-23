@@ -2525,6 +2525,7 @@ void VROSceneRendererOpenXR::renderLoop() {
     // context is no longer current. Complete panel work before releasing it.
     if (_panelCompositor) _panelCompositor->finishPendingGpuWork();
     releaseHandJointsArray(env);
+    releaseSpatialStylusArray(env);
     _jvm->DetachCurrentThread();
     eglMakeCurrent(_eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     ALOGV("Render thread exited");
