@@ -319,6 +319,10 @@ None of the following has run yet. Each needs Quest 3 and PICO 4 Ultra:
    have no child `LayoutComponent`s, drop `--with_rive_layout` from the script and
    `WITH_RIVE_LAYOUT` from `ViroRive.cmake` together.
 4. Build, then re-run the alignment, `nm -D` and size checks above.
-## Apple Metal runtime build foundation
 
-The vendored Rive runtime also contains native Metal renderer sources and shader variants for iOS and visionOS. ViroCore does not yet compile or link these into ViroKit, and it does not yet register an Apple Rive scene host. The separate Apple build entry point and CI gate are tracked in [docs/RIVE_APPLE.md](RIVE_APPLE.md) and [PR #130](https://github.com/mikevocalz/virocore/pull/130). This archive build is not a claim of scene-renderer integration; the Android producer routes above remain the only currently integrated native Rive paths.
+## Apple platforms
+
+iOS, visionOS and macOS use the same runtime with its Metal renderer, through
+`VRORiveContent` (`ViroRenderer/VRORiveContent.h`) instead of `VRORivePanel`. Building the
+archives, linking, the API and what has not been verified are in
+[RIVE_APPLE.md](RIVE_APPLE.md).
