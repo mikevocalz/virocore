@@ -162,6 +162,7 @@ public:
      joint work until a listener is attached. Callable from any thread.
      */
     void setHandJointsEnabled(bool enabled) { _handJointsEnabled = enabled; }
+    void setSpatialStylusEnabled(bool enabled) { _spatialStylusEnabled = enabled; }
 
     // Render-thread API: native producers can promote a textured panel into a
     // compositor-managed quad/cylinder layer, instead of the scene projection.
@@ -602,6 +603,11 @@ private:
     // the Java array (a global ref) and the method id are made once on the
     // render thread and reused, so a reported frame allocates nothing.
     VROHandJointsOpenXR _handJoints;
+    bool _logitechStylusAvailable = false;
+    std::atomic<bool> _spatialStylusEnabled { false };
+    jfloatArray _spatialStylusArray = nullptr;
+    jmethodID _onSpatialStylusMethod = nullptr;
+    bool _lastSpatialStylusActive = false;
     std::atomic<bool>   _handJointsEnabled { false };
     jfloatArray         _handJointsArray    = nullptr;
     jmethodID           _onHandJointsMethod = nullptr;
@@ -654,6 +660,8 @@ private:
     // Locate the hands for the listener and call into Java. Render thread only.
     void reportHandJoints(XrTime time);
     void releaseHandJointsArray(JNIEnv *env);
+    void reportSpatialStylus(XrTime time);
+    void releaseSpatialStylusArray(JNIEnv *env);
     void renderFrame();
     // Replaces _appSpace and returns the old one, for the caller to destroy once
     // this frame's layers are submitted; XR_NULL_HANDLE when the recentre failed.
