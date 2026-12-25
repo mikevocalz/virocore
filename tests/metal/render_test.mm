@@ -141,7 +141,10 @@ public:
         setClearColor({ 0, 0, 0, 1 });
 
         _color = newTexture(MTLPixelFormatBGRA8Unorm_sRGB);
-        _depth = newTexture(MTLPixelFormatDepth32Float);
+        // The driver adds a stencil buffer to a drawable that has none, on Apple GPUs. Others
+        // take depth and stencil only from one texture.
+        _depth = newTexture([metal->getDevice() supportsFamily:MTLGPUFamilyApple1]
+                                ? MTLPixelFormatDepth32Float : MTLPixelFormatDepth32Float_Stencil8);
     }
     ~Stage() {
         renderer.reset();
@@ -868,6 +871,7 @@ void testImageEffectMask(std::shared_ptr<VRODriverVisionOS> driver) {
     VRORendererConfiguration config = hdr();
     config.enableBloom = true;
     Stage stage(driver, config);
+    stage.draw(1);  // creates the choreographer
     stage.renderer->getChoreographer()->setPostProcessMaskEnabled(true);
     std::shared_ptr<VROSurface> masked = quad(1.5f, 1.5f, kColorRed);
     masked->getMaterials().front()->setPostProcessMask(true);
