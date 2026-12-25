@@ -14,8 +14,9 @@ share the vendored runtime, the pin in `android/rive/RIVE_RUNTIME_COMMIT`, and t
 GPU-neutral code: `VRORivePanelGeometry`, `VRORivePanelContent` and `VRORivePanelPlayer` in
 `android/sharedCode/src/main/cpp`.
 
-**Status.** Nothing described here has run on a device or a simulator, and the Metal and
-OpenGL ES sources were written without an Apple compiler. See [Not verified](#not-verified).
+**Status.** CI builds these sources for iOS, visionOS and macOS, each with Rive, and draws the
+macOS tests on a Mac's GPU. Nothing here has run on an iPhone, a Vision Pro or a simulator. See
+[Not verified](#not-verified).
 
 ## Files
 
@@ -180,12 +181,8 @@ from.
 
 ## Not verified
 
-- `ios/ViroRenderer.xcodeproj`, `ios/add_visionos_target.rb` and `desktop/CMakeLists.txt` do
-  not list these sources yet, so no shipped target contains `VRORiveContent`.
-- No visionOS, iOS or macOS build of these sources has been made here, and no archive for the
-  simulators or macOS.
-- The Metal test has not run. Its expected geometry and colours were checked on Linux against
-  the draws Rive's core issues, not against rendered pixels.
+- Any Rive frame on an iPhone, an iPad, a Vision Pro or a simulator. CI compiles and links for
+  them and runs only the macOS tests.
 - iOS: that `CVOpenGLESTextureCache` accepts buffers Rive has drawn into, on devices and in the
   simulator; the latency; whether three buffers are enough at 120 Hz.
 - visionOS: orientation and colour in the headset, both eyes, and frame time.
