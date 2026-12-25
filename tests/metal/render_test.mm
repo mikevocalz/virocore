@@ -337,8 +337,9 @@ void testDepth(std::shared_ptr<VRODriverVisionOS> driver) {
     Stage stage(driver);
     std::shared_ptr<VROSurface> far = quad(6, 6, kColorRed);
     stage.add(quad(2, 2, kColorGreen), { 0, 0, -2 });
-    stage.add(far, { 0, 0, -3 });
-    far->getMaterials().front()->setRenderingOrder(10);
+    std::shared_ptr<VRONode> farNode = stage.add(far, { 0, 0, -3 });
+    // Without this, surfaces draw from back to front.
+    farNode->setRenderingOrder(10);
     Image image = stage.draw();
     expectColor(image.at(0, 0), kGreen, "near surface hides the far one drawn after it");
     expectColor(image.at(0.8f, 0), kRed, "far surface");
@@ -348,7 +349,7 @@ void testDepth(std::shared_ptr<VRODriverVisionOS> driver) {
 
     // Drawn first and without depth, so it hides nothing.
     far->getMaterials().front()->setReadsFromDepthBuffer(true);
-    far->getMaterials().front()->setRenderingOrder(-10);
+    farNode->setRenderingOrder(-10);
     far->getMaterials().front()->setWritesToDepthBuffer(false);
     std::shared_ptr<VROSurface> behind = quad(12, 12, kColorBlue);
     stage.add(behind, { 0, 0, -4 });
@@ -391,7 +392,6 @@ void testBlending(std::shared_ptr<VRODriverVisionOS> driver) {
         stage.add(quad(6, 6, kColorGreen), { 0, 0, -3 });
         std::shared_ptr<VROSurface> surface = quad(2, 2, test.color);
         surface->getMaterials().front()->setBlendMode(test.mode);
-        surface->getMaterials().front()->setRenderingOrder(1);
         stage.add(surface, { 0, 0, -2 });
         expectColor(stage.draw().at(0, 0), test.wanted, test.name);
     }
@@ -399,9 +399,11 @@ void testBlending(std::shared_ptr<VRODriverVisionOS> driver) {
 
 void testOpacitiesOfSharedMaterial(std::shared_ptr<VRODriverVisionOS> driver) {
     Stage stage(driver);
-    std::shared_ptr<VROSurface> surface = quad(1, 1, kColorWhite);
-    stage.add(surface, { -1, 0, -2 });
-    stage.add(surface, { 1, 0, -2 })->setOpacity(0.5f);
+    // A geometry holds the sort keys of one node, so each node has its own.
+    std::shared_ptr<VROSurface> left = quad(1, 1, kColorWhite), right = quad(1, 1, kColorWhite);
+    right->setMaterials(left->getMaterials());
+    stage.add(left, { -1, 0, -2 });
+    stage.add(right, { 1, 0, -2 })->setOpacity(0.5f);
     const Image image = stage.draw();
     expectColor(image.at(-0.5f, 0), kWhite, "opaque node");
     expectColor(image.at(0.5f, 0), { 188, 188, 188, 255 }, "half transparent node with the same material");
@@ -731,8 +733,8 @@ void testShadow(std::shared_ptr<VRODriverVisionOS> driver) {
 
 void testLightsPerNode(std::shared_ptr<VRODriverVisionOS> driver) {
     Stage stage(driver);
-    std::shared_ptr<VROSurface> surface = VROSurface::createSurface(1, 1);
-    surface->getMaterials().front()->setLightingModel(VROLightingModel::Lambert);
+    std::shared_ptr<VROMaterial> material = std::make_shared<VROMaterial>();
+    material->setLightingModel(VROLightingModel::Lambert);
     int mask = 1;
     for (VROVector3f color : { VROVector3f(1, 0, 0), VROVector3f(0, 1, 0) }) {
         std::shared_ptr<VROLight> light = std::make_shared<VROLight>(VROLightType::Directional);
@@ -741,6 +743,8 @@ void testLightsPerNode(std::shared_ptr<VRODriverVisionOS> driver) {
         light->setDirection({ 0, 0, -1 });
         light->setInfluenceBitMask(mask);
         stage.root()->addLight(light);
+        std::shared_ptr<VROSurface> surface = VROSurface::createSurface(1, 1);
+        surface->setMaterials({ material });
         stage.add(surface, { mask == 1 ? -1.0f : 1.0f, 0, -2 })->setLightReceivingBitMask(mask);
         mask <<= 1;
     }
