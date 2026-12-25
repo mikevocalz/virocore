@@ -35,8 +35,18 @@ jobs:
   # Draws scenes with the driver on the runner's GPU and reads the pixels back. The same
   # driver sources go into ViroKitVisionOS.
   macos:
-    # The Intel images have no GPU that Metal can use.
-    runs-on: macos-15
+    name: macos (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          # Builds the same targets for Intel Macs. These images have no GPU that Metal can
+          # use, so only the arm64 job draws.
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +79,7 @@ jobs:
           cmake -S tests/metal -B build/metal-tests -G Ninja -DVIRO_WITH_RIVE=ON
           cmake --build build/metal-tests -- -k 0
       - name: Test the renderer on Metal
+        if: matrix.arch == 'arm64'
         env:
           MTL_DEBUG_LAYER: "1"
         run: build/metal-tests/viro_metal_tests
@@ -80,8 +91,9 @@ jobs:
   # Builds ViroKit.xcframework for the visionOS device and simulator, and links the test app
   # and viro's visionOS host against it.
   visionos:
-    # The test app's deployment target is visionOS 26.
-    runs-on: macos-26
+    # The test app's deployment target is visionOS 26. Nothing runs here, so an Intel host
+    # cross-compiles the slices, and the arm64 Macs are left to the job that needs their GPU.
+    runs-on: macos-26-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -103,7 +115,7 @@ jobs:
           path: |
             virocore/apple/rive/out
             virocore/apple/rive/dependencies
-          key: apple-rive-visionos-${{ runner.os }}26-${{ hashFiles('virocore/android/rive/RIVE_RUNTIME_COMMIT', 'virocore/apple/rive/premake5.lua', 'virocore/scripts/build-rive-runtime-apple.sh') }}
+          key: apple-rive-visionos-${{ runner.os }}26-${{ runner.arch }}-${{ hashFiles('virocore/android/rive/RIVE_RUNTIME_COMMIT', 'virocore/apple/rive/premake5.lua', 'virocore/scripts/build-rive-runtime-apple.sh') }}
       - name: Build the Rive runtimes
         if: steps.rive.outputs.cache-hit != 'true'
         run: virocore/scripts/build-rive-runtime-apple.sh visionos-device visionos-simulator
