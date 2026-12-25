@@ -17,7 +17,6 @@
 
 #include "VROSoundGraphApple.h"
 #include <algorithm>
-#include <set>
 #include "VRODefines.h"
 #include "VROLog.h"
 #include "VROSoundEngineApple.h"
@@ -34,8 +33,6 @@ static const double kSampleRate = 48000;
 // The share of reverb in a Spatial source in a room that absorbs nothing, where 1 would
 // leave no direct sound.
 static const float kMaxReverbBlend = 0.35f;
-// The first input of the environment node that sound fields use.
-static const AVAudioNodeBus kFirstSoundFieldBus = 64;
 
 /*
  Tells the graph's queue that a voice has ended. Merging into a dispatch source neither
@@ -139,6 +136,27 @@ static std::string VROExceptionString(NSException *exception) {
     return reason ? std::string([reason UTF8String]) : "unknown exception";
 }
 
+// Raises what AVAudioEngine raises.
+AVAudioEnvironmentNode *VROSoundGraph::newEnvironment() {
+    AVAudioEnvironmentNode *environment = [[[AVAudioEnvironmentNode alloc] init] autorelease];
+    [_engine attachNode:environment];
+    [_engine connect:environment
+                  to:[_engine mainMixerNode]
+              format:[[[AVAudioFormat alloc] initStandardFormatWithSampleRate:kSampleRate
+                                                                     channels:2] autorelease]];
+#if VRO_PLATFORM_MACOS
+    // Detecting the output is not possible in manual rendering mode.
+    environment.outputType = isManual() ? AVAudioEnvironmentOutputTypeHeadphones
+                                        : AVAudioEnvironmentOutputTypeAuto;
+#else
+    // The headset's speakers sit at the ears.
+    environment.outputType = AVAudioEnvironmentOutputTypeHeadphones;
+#endif
+    // The listener stays at the origin and turns; sources are placed relative to it.
+    environment.listenerPosition = AVAudioMake3DPoint(0, 0, 0);
+    return environment;
+}
+
 /*
  Create the engine and its fixed nodes. AVAudioEngine raises an exception, rather than
  returning an error, for a graph it cannot build; here and in attach() that becomes an
@@ -172,23 +190,9 @@ bool VROSoundGraph::prepare(std::string *error) {
             return false;
         }
 
-        AVAudioEnvironmentNode *environment = [[[AVAudioEnvironmentNode alloc] init] autorelease];
-        [_engine attachNode:environment];
-        [_engine connect:environment
-                      to:[_engine mainMixerNode]
-                  format:[[[AVAudioFormat alloc] initStandardFormatWithSampleRate:kSampleRate
-                                                                         channels:2] autorelease]];
-#if VRO_PLATFORM_MACOS
-        // Detecting the output is not possible in manual rendering mode.
-        environment.outputType = isManual() ? AVAudioEnvironmentOutputTypeHeadphones
-                                            : AVAudioEnvironmentOutputTypeAuto;
-#else
-        // The headset's speakers sit at the ears.
-        environment.outputType = AVAudioEnvironmentOutputTypeHeadphones;
-#endif
-        // The listener stays at the origin and turns; sources are placed relative to it.
-        environment.listenerPosition = AVAudioMake3DPoint(0, 0, 0);
+        AVAudioEnvironmentNode *environment = newEnvironment(), *fieldEnvironment = newEnvironment();
         _environment = [environment retain];
+        _fieldEnvironment = [fieldEnvironment retain];
     } @catch (NSException *exception) {
         *error = "Failed to build the sound engine: " + VROExceptionString(exception);
         return false;
@@ -339,6 +343,8 @@ void VROSoundGraph::shutdown() {
     }
     [_environment release];
     _environment = nil;
+    [_fieldEnvironment release];
+    _fieldEnvironment = nil;
     [_engine release];
     _engine = nil;
 }
@@ -444,23 +450,9 @@ bool VROSoundGraph::attach(std::shared_ptr<VROSoundSource> source, std::string *
     const bool inEnvironment = source->type != VROSoundType::Normal;
     @try {
         [_engine attachNode:node];
-        if (source->type == VROSoundType::SoundField) {
-            // A bus that carried a mono source goes on rendering in mono, so ambisonics get
-            // buses of their own, above those that the engine hands out from zero.
-            std::set<AVAudioNodeBus> used;
-            for (const std::shared_ptr<VROSoundSource> &other : _sources) {
-                used.insert(other->bus);
-            }
-            source->bus = kFirstSoundFieldBus;
-            while (used.count(source->bus)) {
-                ++source->bus;
-            }
-            [_engine connect:node to:_environment fromBus:0 toBus:source->bus format:format];
-        } else {
-            [_engine connect:node
-                          to:inEnvironment ? (AVAudioNode *) _environment : (AVAudioNode *) [_engine mainMixerNode]
-                      format:format];
-        }
+        AVAudioNode *destination = source->type == VROSoundType::SoundField ? _fieldEnvironment
+                                 : inEnvironment ? _environment : [_engine mainMixerNode];
+        [_engine connect:node to:destination format:format];
         if (inEnvironment) {
             node.renderingAlgorithm = AVAudio3DMixingRenderingAlgorithmAuto;
             node.sourceMode = source->type == VROSoundType::SoundField
@@ -571,9 +563,11 @@ void VROSoundGraph::setListener(VROVector3f position, VROVector3f forward, VROVe
     _listenerPosition = position;
     _listenerForward = forward;
     _listenerUp = up;
-    _environment.listenerVectorOrientation =
+    const AVAudio3DVectorOrientation orientation =
         AVAudioMake3DVectorOrientation(AVAudioMake3DVector(forward.x, forward.y, forward.z),
                                        AVAudioMake3DVector(up.x, up.y, up.z));
+    _environment.listenerVectorOrientation = orientation;
+    _fieldEnvironment.listenerVectorOrientation = orientation;
     if (moved) {
         for (const std::shared_ptr<VROSoundSource> &source : _sources) {
             applyGainAndPosition(*source);

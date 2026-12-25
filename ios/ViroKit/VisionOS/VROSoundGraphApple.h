@@ -43,8 +43,6 @@ struct VROSoundSource {
     std::shared_ptr<VROSoundVoice> voice;
     // Set, and retained, while it is in the engine.
     AVAudioSourceNode *node = nil;
-    // The environment node's input that a SoundField plays into.
-    AVAudioNodeBus bus = 0;
 
     bool playing = false;
     bool loop = false;
@@ -109,6 +107,9 @@ private:
 
     AVAudioEngine *_engine = nil;
     AVAudioEnvironmentNode *_environment = nil;
+    // For SoundFields. An environment node that has played a mono source plays ambisonics
+    // without direction until the engine stops.
+    AVAudioEnvironmentNode *_fieldEnvironment = nil;
     NSMutableArray *_observers = nil;
 
     // The sources that have a node in the engine.
@@ -131,6 +132,7 @@ private:
     std::map<std::string, std::shared_ptr<const VROSoundClip>> _keptClips;
 
     bool isManual() const { return _manualSampleRate > 0; }
+    AVAudioEnvironmentNode *newEnvironment();
     bool prepare(std::string *error);
     bool start(std::string *error);
     bool connectOutput(std::string *error);
