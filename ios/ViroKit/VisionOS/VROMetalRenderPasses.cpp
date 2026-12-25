@@ -1,7 +1,8 @@
-// VROVisionOSRenderStubs.cpp
-// Stub implementations for ViroKit classes excluded from the ViroKitVisionOS target.
-// These exist solely to satisfy the linker on visionOS; none are called during a
-// typical visionOS render (shadows/bloom/HDR/physics are all disabled in the POC config).
+// VROMetalRenderPasses.cpp
+//
+// The Metal implementations of the render passes whose shared source is written for OpenGL:
+// image-based lighting, tone mapping, bloom blur, and the full-screen image effects. Each
+// implements the class of the shared header, whose own .cpp is not in a Metal target.
 
 // Standard headers first to avoid order-dependency issues across class headers.
 #include <algorithm>
@@ -67,15 +68,14 @@ static std::shared_ptr<VROTexture> VRORenderIBLCubeFaces(std::shared_ptr<VRODriv
         return nullptr;
     }
 
+    // The size of the largest level. The target scales the viewport for the smaller ones;
+    // setting another size here would discard the levels already drawn.
+    target->setViewport({ 0, 0, size, size });
+    if (!target->hydrate()) {
+        pwarn("VROIBLPreprocess: could not allocate a %dx%d cube target", size, size);
+        return nullptr;
+    }
     for (int mip = 0; mip < mipCount; mip++) {
-        // Each mip is half the previous one, and the viewport has to follow or the blit
-        // covers only a corner of the smaller level.
-        const int mipSize = std::max(1, size >> mip);
-        target->setViewport({ 0, 0, mipSize, mipSize });
-        if (!target->hydrate()) {
-            pinfo("VROIBLPreprocess: could not hydrate a %dx%d cube target", mipSize, mipSize);
-            return nullptr;
-        }
         // Roughness walks 0..1 across the chain; with a single mip it stays at 0.
         const float roughness = (mipCount > 1) ? (float)mip / (float)(mipCount - 1) : 0.0f;
 
@@ -191,111 +191,51 @@ void VROIBLPreprocess::execute(std::shared_ptr<VROScene> scene,
     }
 }
 
-// ── Shader program base + image shader ───────────────────────────────────────
-// VROShaderProgram.cpp is excluded from the visionOS target (GL-only impl).
-// We stub the constructor/destructor so VROImageShaderProgram can call its base.
+// ── Image shader programs ────────────────────────────────────────────────────
+//
+// Shared code describes a full-screen effect as a VROImageShaderProgram: the GLSL of an Image
+// shader modifier, and the textures it reads. On Metal the program only carries that
+// description to VRODriverVisionOS::newImagePostProcess, which translates and compiles it.
 
+#include "VROShaderModifier.h"
 #include "VROShaderProgram.h"
 #include "VROImageShaderProgram.h"
 
-// The GL program itself has no meaning on Metal; only the name survives, and it is used
-// to carry which MSL function a shared render pass asked for. See
-// VROImageShaderProgram::create below and VRODriverVisionOS::newImagePostProcess.
 VROShaderProgram::VROShaderProgram(std::string vertexShader,
                                    std::string fragmentShader,
                                    const std::vector<std::string> &samplers,
                                    const std::vector<std::shared_ptr<VROShaderModifier>> &modifiers,
                                    int attributes,
-                                   std::shared_ptr<VRODriverOpenGL> driver) {
-    _shaderName = fragmentShader;
+                                   std::shared_ptr<VRODriverOpenGL> driver) :
+    _shaderName(fragmentShader),
+    _samplers(samplers),
+    _modifiers(modifiers) {
 }
 VROShaderProgram::~VROShaderProgram() {}
 void VROShaderProgram::bindAttributes() {}
 void VROShaderProgram::bindUniformBlocks() {}
 void VROShaderProgram::addStandardUniforms() {}
 
-// Shared render passes ask for a full-screen effect by handing over GLSL. Metal cannot
-// compile that, so the effect is identified by its sampler signature and the matching
-// MSL function name is carried in the program's name for newImagePostProcess to pick up.
-//
-// A signature that is not recognised falls back to a straight copy, which is visually
-// wrong but never a crash — and it is logged, because a silent wrong copy is worse than
-// a noisy one.
 std::shared_ptr<VROShaderProgram> VROImageShaderProgram::create(
         const std::vector<std::string> &samplers,
         const std::vector<std::string> &code,
         std::shared_ptr<VRODriver> driver) {
-    auto hasSampler = [&samplers](const char *name) {
-        return std::find(samplers.begin(), samplers.end(), std::string(name)) != samplers.end();
+    std::vector<std::shared_ptr<VROShaderModifier>> modifiers = {
+        std::make_shared<VROShaderModifier>(VROShaderEntryPoint::Image, code)
     };
-
-    std::string function;
-    if (hasSampler("hdr_texture") && hasSampler("bloom_texture")) {
-        function = "post_additive_blend";
-    } else if (samplers.size() <= 1) {
-        function = "post_blit";
-    } else {
-        pinfo("VROImageShaderProgram: no Metal equivalent for a %zu-sampler effect; "
-              "falling back to a straight copy", samplers.size());
-        function = "post_blit";
-    }
-    return std::make_shared<VROShaderProgram>("", function, samplers,
-                                              std::vector<std::shared_ptr<VROShaderModifier>>(),
-                                              0, std::shared_ptr<VRODriverOpenGL>());
+    return std::make_shared<VROImageShaderProgram>(samplers, modifiers, driver);
 }
 
 VROImageShaderProgram::VROImageShaderProgram(
         const std::vector<std::string> &samplers,
         const std::vector<std::shared_ptr<VROShaderModifier>> &modifiers,
-        std::shared_ptr<VRODriver> driver)
-    : VROShaderProgram("", "", {}, {}, 0, {}) {}
+        std::shared_ptr<VRODriver> driver) :
+    VROShaderProgram("image", "image", samplers, modifiers, 0, {}) {
+}
 VROImageShaderProgram::~VROImageShaderProgram() {}
 void VROImageShaderProgram::bindAttributes() {}
 void VROImageShaderProgram::bindUniformBlocks() {}
 void VROImageShaderProgram::addStandardUniforms() {}
-
-// ── Portal tree render pass ───────────────────────────────────────────────────
-// VROPortal.h must be included before VROScene.h so VROPortal is fully defined
-// when VROScene.h's forward declaration is seen.
-
-#include "VROPortal.h"
-#include "VROGeometry.h"
-#include "VROMaterial.h"
-#include "VROLight.h"
-#include "VRORenderContext.h"
-#include "VROScene.h"
-#include "VROPortalTreeRenderPass.h"
-#include "VRORenderTarget.h"
-#include "VRODriver.h"
-
-VROPortalTreeRenderPass::VROPortalTreeRenderPass() {}
-VROPortalTreeRenderPass::~VROPortalTreeRenderPass() {}
-void VROPortalTreeRenderPass::render(std::shared_ptr<VROScene> scene,
-                                     std::shared_ptr<VROScene> outgoingScene,
-                                     VRORenderPassInputOutput &inputs,
-                                     VRORenderContext *context,
-                                     std::shared_ptr<VRODriver> &driver) {
-    if (!scene) return;
-
-    // Bind the pass's output target before drawing. On Metal this is what opens the
-    // render command encoder, so it is not optional the way glBindFramebuffer would
-    // be — without it there is nothing to encode into. It is also what makes
-    // render-to-texture work: the choreographer hands us an offscreen target for the
-    // HDR / bloom / RTT paths and the display target otherwise.
-    std::shared_ptr<VRORenderTarget> target = inputs.outputTarget;
-    if (target) {
-        driver->bindRenderTarget(target, VRORenderTargetUnbindOp::Invalidate);
-    }
-
-    const auto &treeNode = scene->getPortalTree();
-    const std::shared_ptr<VROPortal> &rootPortal = treeNode.value;
-    if (rootPortal) {
-        // Background first, and the order is not cosmetic: the background writes depth at the
-        // far plane, so drawing it after the contents would bury them.
-        rootPortal->renderBackground(*context, driver);
-        rootPortal->renderContents(*context, driver);
-    }
-}
 
 // ── Tone mapping render pass ──────────────────────────────────────────────────
 //
@@ -665,316 +605,5 @@ void VROGaussianBlurRenderPass::render(std::shared_ptr<VROScene> scene,
     // The last write landed in `other` after the final swap.
     inputs.outputTarget = other;
 }
-
-// ── Portal traversal listener ─────────────────────────────────────────────────
-
-#include "VROPortalTraversalListener.h"
-
-VROPortalTraversalListener::VROPortalTraversalListener(std::shared_ptr<VROScene> scene) {}
-VROPortalTraversalListener::~VROPortalTraversalListener() {}
-void VROPortalTraversalListener::onFrameWillRender(const VRORenderContext &context) {}
-void VROPortalTraversalListener::onFrameDidRender(const VRORenderContext &context) {}
-
-// ── IK Rig ────────────────────────────────────────────────────────────────────
-
-#include "VROIKRig.h"
-
-VROIKRig::VROIKRig(std::shared_ptr<VRONode> root,
-                   std::map<std::string, std::shared_ptr<VRONode>> endAffectors) {}
-VROIKRig::VROIKRig(std::shared_ptr<VROSkeleton> skeleton,
-                   std::map<std::string, int> endEffectorBoneIndexMap) {}
-VROIKRig::~VROIKRig() {}
-void VROIKRig::processRig() {}
-
-// ── Portal ────────────────────────────────────────────────────────────────────
-
-VROPortal::VROPortal() :
-    VRONode(),
-    _passable(false) {
-    // _type is not decoration: VRONode::getParentPortal() finds the enclosing portal by comparing
-    // getType() against VRONodeType::Portal. Leaving it as the default made the scene's own root
-    // portal report itself as a plain node, so getParentPortal() walked past it and returned
-    // nullptr — and VRTSkybox calls setBackgroundCube() straight on that result, which is a null
-    // dereference the moment a scene contains a <ViroSkyBox>. Mirrors VROPortal.cpp exactly.
-    _type = VRONodeType::Portal;
-}
-VROPortal::~VROPortal() {}
-void VROPortal::deleteGL() {}
-
-// VROPortal.cpp is excluded from this target, so the lighting-environment accessors are
-// implemented here. They are what feeds VROIBLPreprocess.
-void VROPortal::setLightingEnvironment(std::shared_ptr<VROTexture> texture) {
-    _lightingEnvironment = texture;
-}
-
-std::shared_ptr<VROTexture> VROPortal::getLightingEnvironment() const {
-    return _lightingEnvironment;
-}
-
-void VROPortal::traversePortals(int frame, int recursionLevel,
-                                std::shared_ptr<VROPortalFrame> activeFrame,
-                                tree<std::shared_ptr<VROPortal>> *outPortals) {
-    outPortals->value = std::dynamic_pointer_cast<VROPortal>(shared_from_this());
-    // No recursive portal support in visionOS POC.
-}
-
-void VROPortal::sortNodesBySortKeys() {
-    _keys.clear();
-    getSortKeysForVisibleNodes(&_keys);
-    std::sort(_keys.begin(), _keys.end());
-}
-
-void VROPortal::renderContents(const VRORenderContext &context, std::shared_ptr<VRODriver> &driver) {
-    uint32_t boundMaterialId = UINT32_MAX;
-    std::vector<std::shared_ptr<VROLight>> boundLights;
-
-    for (VROSortKey &key : _keys) {
-        VRONode *node = (VRONode *)key.node;
-        const std::shared_ptr<VROGeometry> &geometry = node->getGeometry();
-        if (!geometry) continue;
-
-        std::shared_ptr<VROMaterial> material = geometry->getMaterialForElement(key.elementIndex);
-        if (!key.incoming) material = material->getOutgoing();
-
-        if (key.material != boundMaterialId || boundLights != node->getComputedLights()) {
-            if (!material->bindShader(key.lights, node->getComputedLights(), context, driver)) continue;
-            material->bindProperties(driver);
-            boundMaterialId = key.material;
-            boundLights = node->getComputedLights();
-        }
-
-        if (!boundLights.empty() ||
-            material->getLightingModel() == VROLightingModel::Constant ||
-            (material->getLightingModel() == VROLightingModel::PhysicallyBased &&
-             context.getIrradianceMap() != nullptr)) {
-            node->render(key.elementIndex, material, context, driver);
-        }
-    }
-}
-
-// ── Portal backgrounds ────────────────────────────────────────────────────────
-//
-// VROPortal.cpp is excluded from this target, so the whole background family lands here. It was
-// missing until now, which meant ViroSkyBox, Viro360Image and Viro360Video could not link into a
-// visionOS app at all — the standalone test app never called these, so nothing surfaced it.
-//
-// Everything the implementation needs is already in the target: VROSkybox and VROSphere for the
-// geometry, and the Metal constant-lighting shaders exist in both flavours the two paths need —
-// constant_lighting_fragment_t for a 2D sphere texture, constant_lighting_fragment_q for a cube.
-
-#include "VROSkybox.h"
-#include "VROSphere.h"
-#include "VROShaderModifier.h"
-
-static const float kSphereBackgroundRadius = 1;
-static const int   kSphereBackgroundNumSegments = 60;
-
-/*
- Pushes the background to the far plane.
-
- The modifier body is identical to the shared implementation's, and deliberately so: the
- generated MSL spells the vertex position `_vertex.position` too, and z/w = 1 is the far plane
- under both depth conventions — Metal's [0,1] and OpenGL's [-1,1] differ at the *near* plane,
- which this never touches. This is the rare case where the OpenGL-era code ports over verbatim.
-
- The 0.9999 nudge exists on iOS so an AR camera background at depth 1.0 cannot overwrite the
- sphere through a GL_LEQUAL test. visionOS has no camera background, so it buys nothing here, but
- it is kept: a background sitting at a different depth than on iOS is a divergence waiting to
- surface in some scene that layers content right against it.
- */
-static std::shared_ptr<VROShaderModifier> getPortalBackgroundModifier() {
-    static thread_local std::shared_ptr<VROShaderModifier> modifier;
-    if (!modifier) {
-        std::vector<std::string> code = {
-            "_vertex.position = _vertex.position.xyww;",
-            "_vertex.position.z = _vertex.position.w * 0.9999;"
-        };
-        modifier = std::make_shared<VROShaderModifier>(VROShaderEntryPoint::Vertex, code);
-        modifier->setName("portal_background");
-    }
-    return modifier;
-}
-
-/*
- The plain far-plane variant, used for caller-supplied background geometry. Kept separate from
- the one above rather than merged, because the shared implementation distinguishes them and a
- caller passing its own geometry gets the depth it asked for.
- */
-static std::shared_ptr<VROShaderModifier> getBackgroundModifier() {
-    static thread_local std::shared_ptr<VROShaderModifier> modifier;
-    if (!modifier) {
-        std::vector<std::string> code = { "_vertex.position = _vertex.position.xyww;" };
-        modifier = std::make_shared<VROShaderModifier>(VROShaderEntryPoint::Vertex, code);
-        modifier->setName("background");
-    }
-    return modifier;
-}
-
-void VROPortal::setBackgroundCube(std::shared_ptr<VROTexture> textureCube) {
-    passert_thread(__func__);
-    _background = VROSkybox::createSkybox(textureCube);
-    _background->setName("Background");
-    _background->getMaterials().front()->setWritesToDepthBuffer(true);
-    _background->getMaterials().front()->addShaderModifier(getPortalBackgroundModifier());
-}
-
-void VROPortal::setBackgroundCube(VROVector4f color) {
-    passert_thread(__func__);
-    _background = VROSkybox::createSkybox(color);
-    _background->setName("Background");
-    _background->getMaterials().front()->setWritesToDepthBuffer(true);
-    _background->getMaterials().front()->addShaderModifier(getPortalBackgroundModifier());
-}
-
-void VROPortal::setBackgroundSphere(std::shared_ptr<VROTexture> textureSphere) {
-    passert_thread(__func__);
-    _background = VROSphere::createSphere(kSphereBackgroundRadius,
-                                          kSphereBackgroundNumSegments,
-                                          kSphereBackgroundNumSegments,
-                                          false);
-    _background->setCameraEnclosure(true);
-    _background->setName("Background");
-
-    std::shared_ptr<VROMaterial> material = _background->getMaterials().front();
-    material->setLightingModel(VROLightingModel::Constant);
-    material->getDiffuse().setTexture(textureSphere);
-    material->setWritesToDepthBuffer(true);
-    // HDR is on by default on visionOS, and a 360 photo is already display-referred — running it
-    // through the tone mapper would wash out the very image the user supplied.
-    material->setNeedsToneMapping(false);
-    material->addShaderModifier(getPortalBackgroundModifier());
-}
-
-void VROPortal::setBackground(std::shared_ptr<VROGeometry> background) {
-    passert_thread(__func__);
-    _background = background;
-    if (_background && !_background->getMaterials().empty()) {
-        _background->getMaterials().front()->addShaderModifier(getBackgroundModifier());
-    }
-}
-
-void VROPortal::setBackgroundTransform(VROMatrix4f transform) {
-    _backgroundTransform = transform;
-}
-
-void VROPortal::setBackgroundRotation(VROQuaternion rotation) {
-    passert_thread(__func__);
-    _backgroundTransform = rotation.getMatrix();
-}
-
-void VROPortal::removeBackground() {
-    passert_thread(__func__);
-    // Guarded, unlike the shared implementation: VRTNode calls this whenever a background view is
-    // removed, which includes the case where none was ever set.
-    if (!_background) {
-        return;
-    }
-    if (!_background->getMaterials().empty()) {
-        const std::shared_ptr<VROMaterial> &material = _background->getMaterials().front();
-        material->removeShaderModifier(getBackgroundModifier());
-        material->removeShaderModifier(getPortalBackgroundModifier());
-    }
-    _background.reset();
-}
-
-void VROPortal::renderBackground(const VRORenderContext &context, std::shared_ptr<VRODriver> &driver) {
-    if (!_background || _background->getMaterials().empty()) {
-        return;
-    }
-    const std::shared_ptr<VROMaterial> &material = _background->getMaterials()[0];
-    if (material->bindShader(0, {}, context, driver)) {
-        material->bindProperties(driver);
-
-        VROMatrix4f transform;
-        transform = _backgroundTransform.multiply(transform);
-        _background->render(0, material, transform, {}, 1.0, context, driver);
-    }
-}
-
-/*
- The sky effect masks a background sphere to the pixels a segmentation pass labelled as sky. That
- mask comes from ARCore/ARKit semantics, which visionOS does not provide, so there is nothing to
- mask against. Rather than render nothing — which is what a no-op would do to a <Viro360Image
- skyEffect> — this degrades to the ordinary background sphere and says so once.
- */
-void VROPortal::setSkyEffectBackground(std::shared_ptr<VROTexture> texture) {
-    static bool warned = false;
-    if (!warned) {
-        pinfo("VROPortal: skyEffect has no semantic segmentation source on visionOS; "
-              "falling back to a plain background sphere");
-        warned = true;
-    }
-    setBackgroundSphere(texture);
-}
-
-// A portal entrance is the framed surface you look through to reach the portal's scene. The
-// visionOS renderer does not draw portal geometry yet, so the frame is accepted and dropped —
-// VRTPortalScene sets and clears it as React children come and go, and must link.
-void VROPortal::setPortalEntrance(std::shared_ptr<VROPortalFrame> entrance) {}
-
-void VROPortal::removeSkyEffectBackground() {
-    if (_skyEffectNode) {
-        _skyEffectNode->removeFromParentNode();
-        _skyEffectNode = nullptr;
-    }
-}
-
-// ── FBX loader ────────────────────────────────────────────────────────────────
-//
-// FBX needs protobuf, which has not been rebuilt for xros. The loader gets a body that
-// reports failure rather than being left undefined, because VRT3DObject calls it on the
-// .vrx branch and Viro3DObject is otherwise a fully working component here — GLB and GLTF
-// load through VROGLTFLoader, which is in this target.
-//
-// Leaving the symbol out would take the whole component down over a format nobody has
-// asked for on visionOS. Failing the callback surfaces it as "this model did not load",
-// which is what actually happened, and only for .vrx sources.
-
-#include "VROFBXLoader.h"
-
-static void VROFBXUnsupported(std::function<void(std::shared_ptr<VRONode>, bool)> onFinish,
-                              std::shared_ptr<VRONode> node) {
-    pinfo("VROFBXLoader: FBX/VRX is not supported on visionOS (protobuf is not built for xros); use GLB or GLTF");
-    if (onFinish) {
-        onFinish(node, false);
-    }
-}
-
-void VROFBXLoader::loadFBXFromResource(std::string resource, VROResourceType type,
-                                       std::shared_ptr<VRONode> node,
-                                       std::shared_ptr<VRODriver> driver,
-                                       std::function<void(std::shared_ptr<VRONode>, bool)> onFinish) {
-    VROFBXUnsupported(onFinish, node);
-}
-
-void VROFBXLoader::loadFBXFromResources(std::string resource, VROResourceType type,
-                                        std::shared_ptr<VRONode> node,
-                                        std::map<std::string, std::string> resourceMap,
-                                        std::shared_ptr<VRODriver> driver,
-                                        std::function<void(std::shared_ptr<VRONode>, bool)> onFinish) {
-    VROFBXUnsupported(onFinish, node);
-}
-
-// ── AR shadow ─────────────────────────────────────────────────────────────────
-//
-// VROARShadow makes a surface receive shadows cast onto the AR camera feed. There is no
-// camera feed here — the AR subsystem is excluded from this target entirely — so this is a
-// no-op rather than an error.
-//
-// It gets an implementation instead of being left undefined because VRTQuad and VRTPolygon
-// call VROARShadow::apply() whenever arShadowReceiver is set, and ViroQuad and ViroPolygon
-// are components that otherwise work perfectly well on visionOS. Leaving the symbol out
-// would take two working components down over a property that cannot apply here. Setting
-// arShadowReceiver on visionOS now does nothing, which is the honest behaviour.
-
-#include "VROARShadow.h"
-
-void VROARShadow::apply(std::shared_ptr<VROMaterial> material) {}
-void VROARShadow::remove(std::shared_ptr<VROMaterial> material) {}
-
-// The reticle is no longer stubbed: VROReticle.cpp is compiled into this target. It has no
-// OpenGL dependency — it builds a polyline circle from VROPolyline and draws it in renderEye —
-// and stubbing it left visionOS with no aim indicator at all, which made the head-through-hand
-// ray impossible to use because nothing showed where it pointed.
 
 #endif  // VRO_PLATFORM_VISION || (VRO_PLATFORM_MACOS && VRO_METAL)

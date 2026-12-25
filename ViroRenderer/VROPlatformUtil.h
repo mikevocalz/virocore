@@ -212,7 +212,8 @@ void VROPlatformSetOpenGLContext(NSOpenGLContext *context, VROViewScene *scene);
 
 #endif
 
-#if VRO_PLATFORM_IOS || VRO_PLATFORM_MACOS
+// The visionOS target builds most of its files as plain C++, which cannot import Foundation.
+#if VRO_PLATFORM_IOS || VRO_PLATFORM_MACOS || (VRO_PLATFORM_VISION && defined(__OBJC__))
 #import <Foundation/Foundation.h>
 
 NSURLSessionDataTask *VROPlatformDownloadDataWithURL(NSURL *url, void (^completionBlock)(NSData *data, NSError *error));

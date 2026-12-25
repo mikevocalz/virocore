@@ -429,10 +429,7 @@ void VROPolyline::createPolylineShaderModifiers() {
      reads it) cannot share variables; one vertex modifier does the whole
      stroke. It reads the camera and normal matrix from the view uniforms
      (GLSL's bare camera_position / normal_matrix do not exist in MSL), and
-     `thickness` comes from the material (setThickness / setMaterials) because
-     the Metal substrate does not run geometry uniform binders. The vertex
-     stage does not load the tangent attribute, so endcap triangles stroke
-     unrotated: the segment body is exact, the round caps flatten.
+     `thickness` comes from the material (setThickness / setMaterials).
      */
     if (!sPolylineShaderVertexModifier) {
         std::vector<std::string> vertexCode = {
@@ -444,6 +441,13 @@ void VROPolyline::createPolylineShaderModifiers() {
             "float3 line_offset = float3(0.0);",
             "if (length(line_stroke_dir) > 0.0) {",
             "   line_offset = normalize(line_stroke_dir) * (thickness / 2.0);",
+            "   float angle = _geometry.tangent.x;",
+            "   if (angle > 0.0) {",
+            // An endcap triangle: turn the stroke about the camera ray (Rodrigues). The sign
+            // matches the GLSL matrix below.
+            "      line_offset = line_offset * cos(angle) - cross(line_camera_ray, line_offset) * sin(angle)",
+            "                  + line_camera_ray * dot(line_camera_ray, line_offset) * (1.0 - cos(angle));",
+            "   }",
             "}",
             "_vertex.position = _transforms.projection_matrix * _transforms.view_matrix * (float4(line_offset, 0.0) + line_world_position);",
         };

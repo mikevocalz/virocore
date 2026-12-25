@@ -133,7 +133,11 @@ void VROChoreographer::createRenderTargets() {
 
         // Depth-only target for capturing scene depth after the base render pass.
         // DepthTextureRaw creates a plain depth texture without PCF compare mode.
+        // Not on Metal, where shader modifiers cannot sample the scene depth: nothing
+        // would read the copy.
+#if !VRO_METAL
         _sceneDepthTarget = driver->newRenderTarget(VRORenderTargetType::DepthTextureRaw, 1, 1, false, false);
+#endif
 
         // Configure the number of render targets.
         // TODO: Consider making the assignment of render target attachments more dynamic.

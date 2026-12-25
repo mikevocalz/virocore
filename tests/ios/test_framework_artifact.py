@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class FrameworkArtifactTest(unittest.TestCase):
-    def run_build(self, produce_binary=True):
+    def run_build(self, produce_binary=True, with_rive='1'):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
@@ -46,12 +46,20 @@ mkdir -p "$framework/Headers"
 if [ "$PRODUCE_BINARY" = "yes" ]; then printf "binary-$sdk" > "$framework/ViroKit"; fi
 ''')
         xcode.chmod(0o755)
+        rive = root / 'scripts/build-rive-runtime-apple.sh'
+        rive.write_text('''#!/bin/bash
+set -eu
+mkdir -p "$(dirname "$0")/../apple/rive/out/$1"
+printf archive > "$(dirname "$0")/../apple/rive/out/$1/libviro_rive_runtime.a"
+''')
+        rive.chmod(0o755)
         ditto = root / 'bin/ditto'
         ditto.write_text('#!/bin/bash\nset -eu\ncp -R "$1" "$2"\n')
         ditto.chmod(0o755)
         result = subprocess.run(
             ['bash', str(root / 'scripts/build_ios_framework.sh')],
             env={**os.environ, 'PATH': f"{root / 'bin'}:{os.environ['PATH']}",
+                 'VIRO_WITH_RIVE': with_rive,
                  'PRODUCE_BINARY': 'yes' if produce_binary else 'no',
                  'XCODEBUILD_LOG': str(root / 'xcodebuild.log')},
             capture_output=True, text=True,
@@ -79,6 +87,18 @@ if [ "$PRODUCE_BINARY" = "yes" ]; then printf "binary-$sdk" > "$framework/ViroKi
         self.assertEqual(len(create), 1, calls)
         self.assertIn('Release-iphoneos/ViroKit.framework', create[0])
         self.assertIn('Release-iphonesimulator/ViroKit.framework', create[0])
+
+    def test_builds_the_rive_runtime_it_links(self):
+        for with_rive in ('1', '0'):
+            root, result = self.run_build(with_rive=with_rive)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            builds = [c for c in (root / 'xcodebuild.log').read_text().splitlines() if '-sdk ' in c]
+            self.assertEqual(len(builds), 2)
+            for build in builds:
+                self.assertIn(f'VIRO_WITH_RIVE={with_rive}', build.split())
+            for target in ('ios-device', 'ios-simulator'):
+                archive = root / 'apple/rive/out' / target / 'libviro_rive_runtime.a'
+                self.assertEqual(archive.exists(), with_rive == '1')
 
     def test_jenkins_does_not_call_retired_lane(self):
         # Upstream 3.3.0 deleted the Jenkinsfile; with no file there is no

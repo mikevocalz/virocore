@@ -31,6 +31,8 @@ on:
       - "scripts/test-rive-panel-content.sh"
       - "scripts/test-rive-panel-geometry.sh"
       - "scripts/test-rive-frame-listener.sh"
+      - "scripts/test-rive-content.sh"
+      - "ViroRenderer/VRORiveContent*"
       - ".github/workflows/openxr-panel-policy.yml"
   push:
     paths:
@@ -134,3 +136,5 @@ jobs:
         run: scripts/test-rive-panel-geometry.sh
       - name: Rive compositor frame listener under AddressSanitizer
         run: scripts/test-rive-frame-listener.sh
+      - name: Rive content for Apple platforms, with a fake backend
+        run: scripts/test-rive-content.sh

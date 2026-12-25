@@ -164,8 +164,10 @@ void VROPlatformDownloadURLToFileAsync(std::string url,
             }
         }
         if (fileURL) {
-            VROPlatformDispatchAsyncRenderer([fileURL, onSuccess] {
-                onSuccess([[fileURL path] UTF8String], true);
+            // A string, as without ARC the lambda would not retain the NSURL.
+            std::string filePath([[fileURL path] UTF8String]);
+            VROPlatformDispatchAsyncRenderer([filePath, onSuccess] {
+                onSuccess(filePath, true);
             });
         }
         else {
@@ -438,7 +440,10 @@ void VROPlatformDispatchAsyncBackground(std::function<void()> fcn) {
 NSURLSessionDataTask *downloadDataWithURLSynchronous(NSURL *url,
                                                      void (^completionBlock)(NSData *data, NSError *error)) {
     
+    // Without a VROViewScene there is no context, as in VROPlatformDispatchAsyncBackground.
     VRORenderingThreadContext *context = VROPlatformGetRenderingThreadContext();
+    dispatch_queue_t queue = context ? context->backgroundQueue
+                                     : dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
     
     NSURLSessionConfiguration *sessionConfig = [NSURLSessionConfiguration defaultSessionConfiguration];
@@ -447,7 +452,7 @@ NSURLSessionDataTask *downloadDataWithURLSynchronous(NSURL *url,
     NSURLSession *downloadSession = [NSURLSession sessionWithConfiguration: sessionConfig];
     NSURLSessionDataTask *downloadTask = [downloadSession dataTaskWithURL:url
                                                         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-                                                            dispatch_async(context->backgroundQueue, ^{
+                                                            dispatch_async(queue, ^{
                                                                 // Ensure the context is transferred over to the background thread
                                                                 //VROPlatformSetOpenGLContext(context);
                                                                 completionBlock(data, error);
@@ -465,12 +470,15 @@ NSURLSessionDataTask *VROPlatformDownloadDataWithURL(NSURL *url, void (^completi
     NSURLSessionConfiguration *sessionConfig = [NSURLSessionConfiguration defaultSessionConfiguration];
     sessionConfig.timeoutIntervalForRequest = 30;
     
+    // Without a VROViewScene there is no context, as in VROPlatformDispatchAsyncBackground.
     VRORenderingThreadContext *context = VROPlatformGetRenderingThreadContext();
+    dispatch_queue_t queue = context ? context->backgroundQueue
+                                     : dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
 
     NSURLSession *downloadSession = [NSURLSession sessionWithConfiguration: sessionConfig];
     NSURLSessionDataTask *downloadTask = [downloadSession dataTaskWithURL:url
                                                         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-                                                            dispatch_async(context->backgroundQueue, ^{
+                                                            dispatch_async(queue, ^{
                                                                 // Ensure the context is transferred over to the background thread
                                                                 //VROPlatformSetOpenGLContext(context);
                                                                 completionBlock(data, error);
@@ -519,10 +527,55 @@ std::string VROPlatformDownloadURLToFile(std::string url, bool *temp, bool *succ
     return "";
 }
 
+NSURLSessionDataTask *VROPlatformDownloadDataWithURL(NSURL *url, void (^completionBlock)(NSData *data, NSError *error)) {
+    NSURLSessionConfiguration *sessionConfig = [NSURLSessionConfiguration defaultSessionConfiguration];
+    sessionConfig.timeoutIntervalForRequest = 30;
+
+    NSURLSession *downloadSession = [NSURLSession sessionWithConfiguration:sessionConfig];
+    NSURLSessionDataTask *downloadTask = [downloadSession dataTaskWithURL:url
+                                                        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        if ([response isKindOfClass:[NSHTTPURLResponse class]] && ((NSHTTPURLResponse *) response).statusCode != 200) {
+            data = nil;
+        }
+        if (!data) {
+            NSLog(@"Request [%@] unsuccessful: %@", url, error ? (id) error : (id) response);
+        }
+        completionBlock(data, error);
+    }];
+    [downloadTask resume];
+    [downloadSession finishTasksAndInvalidate];
+    return downloadTask;
+}
+
 void VROPlatformDownloadURLToFileAsync(std::string url,
                                        std::function<void(std::string, bool)> onSuccess,
                                        std::function<void()> onFailure) {
-    onFailure();
+    NSURL *URL = [NSURL URLWithString:[NSString stringWithUTF8String:url.c_str()]];
+    if (!URL) {
+        VROPlatformDispatchAsyncRenderer(onFailure);
+        return;
+    }
+    VROPlatformDownloadDataWithURL(URL, ^(NSData *data, NSError *error) {
+        std::string filePath;
+        if (data && !error) {
+            NSString *fileName = [NSString stringWithFormat:@"%@_%s",
+                                  [[NSProcessInfo processInfo] globallyUniqueString],
+                                  VROPlatformLastPathComponent(url, "download.tmp").c_str()];
+            NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:fileName];
+            if ([data writeToFile:path atomically:NO]) {
+                filePath = [path UTF8String];
+            } else {
+                perr("Failed to write a download to %s", [path UTF8String]);
+            }
+        }
+        VROPlatformDispatchAsyncRenderer([filePath, onSuccess, onFailure] {
+            if (filePath.empty()) {
+                onFailure();
+            } else {
+                onSuccess(filePath, true);
+            }
+        });
+    });
 }
 
 std::string VROPlatformCopyResourceToFile(std::string asset, bool *isTemp) {
