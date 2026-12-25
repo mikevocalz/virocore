@@ -43,6 +43,8 @@ struct VROSoundSource {
     std::shared_ptr<VROSoundVoice> voice;
     // Set, and retained, while it is in the engine.
     AVAudioSourceNode *node = nil;
+    // The environment node's input that a SoundField plays into.
+    AVAudioNodeBus bus = 0;
 
     bool playing = false;
     bool loop = false;

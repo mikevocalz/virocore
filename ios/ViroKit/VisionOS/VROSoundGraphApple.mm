@@ -17,6 +17,7 @@
 
 #include "VROSoundGraphApple.h"
 #include <algorithm>
+#include <set>
 #include "VRODefines.h"
 #include "VROLog.h"
 #include "VROSoundEngineApple.h"
@@ -33,6 +34,8 @@ static const double kSampleRate = 48000;
 // The share of reverb in a Spatial source in a room that absorbs nothing, where 1 would
 // leave no direct sound.
 static const float kMaxReverbBlend = 0.35f;
+// The first input of the environment node that sound fields use.
+static const AVAudioNodeBus kFirstSoundFieldBus = 64;
 
 /*
  Tells the graph's queue that a voice has ended. Merging into a dispatch source neither
@@ -441,9 +444,23 @@ bool VROSoundGraph::attach(std::shared_ptr<VROSoundSource> source, std::string *
     const bool inEnvironment = source->type != VROSoundType::Normal;
     @try {
         [_engine attachNode:node];
-        [_engine connect:node
-                      to:inEnvironment ? (AVAudioNode *) _environment : (AVAudioNode *) [_engine mainMixerNode]
-                  format:format];
+        if (source->type == VROSoundType::SoundField) {
+            // A bus that carried a mono source goes on rendering in mono, so ambisonics get
+            // buses of their own, above those that the engine hands out from zero.
+            std::set<AVAudioNodeBus> used;
+            for (const std::shared_ptr<VROSoundSource> &other : _sources) {
+                used.insert(other->bus);
+            }
+            source->bus = kFirstSoundFieldBus;
+            while (used.count(source->bus)) {
+                ++source->bus;
+            }
+            [_engine connect:node to:_environment fromBus:0 toBus:source->bus format:format];
+        } else {
+            [_engine connect:node
+                          to:inEnvironment ? (AVAudioNode *) _environment : (AVAudioNode *) [_engine mainMixerNode]
+                      format:format];
+        }
         if (inEnvironment) {
             node.renderingAlgorithm = AVAudio3DMixingRenderingAlgorithmAuto;
             node.sourceMode = source->type == VROSoundType::SoundField
