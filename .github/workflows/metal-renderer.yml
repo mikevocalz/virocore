@@ -41,7 +41,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
+            runner: macos-26
           # Builds the same targets for Intel Macs. It draws too when its image has a GPU that
           # Metal can use; the arm64 job always has to.
           - arch: x86_64
@@ -55,6 +55,9 @@ jobs:
           for formula in freetype ninja; do
             brew list "$formula" >/dev/null 2>&1 || brew install "$formula"
           done
+      - name: Get the Metal compiler
+        # Xcode 26 downloads it separately, and not every runner image has it.
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Find the Rive runtime
         id: rive
         uses: actions/cache/restore@v4
@@ -115,6 +118,8 @@ jobs:
         run: |
           gem list -i xcodeproj >/dev/null || gem install xcodeproj
           ruby virocore/ios/add_visionos_target.rb --check
+      - name: Get the Metal compiler
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Find the Rive runtimes
         id: rive
         uses: actions/cache/restore@v4
@@ -134,9 +139,6 @@ jobs:
             virocore/apple/rive/out
             virocore/apple/rive/dependencies
           key: ${{ steps.rive.outputs.cache-primary-key }}
-      - name: Get the Metal compiler
-        # Xcode 26 downloads it separately, and not every runner image has it.
-        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Build ViroKit.xcframework
         run: virocore/ios/build_visionos.sh Release
       - name: Link the test app for the device and the simulator
