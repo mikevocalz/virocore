@@ -5,9 +5,12 @@
 // MIT License — see LICENSE file.
 
 #include "VROInputControllerOpenXR.h"
+#include "VROOpenXRLogitechStylusBindings.h"
 #include "VROInputButtonState.h"
 #include "VROOpenXRSimpleControllerBindings.h"
+#include <algorithm>
 #include <cmath>
+#include <string>
 #include <cstdio>
 #include <cstring>
 #include "VROLog.h"
@@ -95,6 +98,17 @@ bool VROInputControllerOpenXR::createActionSet(XrInstance instance, XrSession se
     _bdControllerEnabled      = bdControllerSupported;
     _bdUltraControllerEnabled = bdUltraControllerSupported;
     _instance       = instance;  // captured for logActiveInteractionProfiles()
+    if (_logitechStylusAvailable) {
+        xrStringToPath(instance, kVROOpenXRLogitechStylusProfile, &_logitechStylusProfilePath);
+        xrStringToPath(instance, "/user/hand/left", &_logitechStylusHandPaths[0]);
+        xrStringToPath(instance, "/user/hand/right", &_logitechStylusHandPaths[1]);
+        if (_logitechStylusProfilePath == XR_NULL_PATH ||
+            _logitechStylusHandPaths[0] == XR_NULL_PATH ||
+            _logitechStylusHandPaths[1] == XR_NULL_PATH) {
+            ALOGW("MX Ink profile paths unavailable; disabling stylus input");
+            _logitechStylusAvailable = false;
+        }
+    }
 
 #ifndef NDEBUG
     // Debug builds only: lets the gaze-select branch run on a Quest 3/3S, which
@@ -196,6 +210,31 @@ bool VROInputControllerOpenXR::createActionSet(XrInstance instance, XrSession se
         !_leftVibrateAction  || !_rightVibrateAction) {
         ALOGE("One or more OpenXR actions failed to create");
         return false;
+    }
+
+    if (_logitechStylusAvailable) {
+        const char *hands[] = {"left", "right"};
+        for (int i = 0; i < 2; ++i) {
+            const std::string suffix = hands[i];
+            _stylusTipPoseActions[i] = createAction(_actionSet, XR_ACTION_TYPE_POSE_INPUT,
+                (suffix + "_mx_ink_tip_pose").c_str(), (suffix + " MX Ink Tip Pose").c_str());
+            _stylusTipForceActions[i] = createAction(_actionSet, XR_ACTION_TYPE_FLOAT_INPUT,
+                (suffix + "_mx_ink_tip_force").c_str(), (suffix + " MX Ink Tip Force").c_str());
+            _stylusMiddleForceActions[i] = createAction(_actionSet, XR_ACTION_TYPE_FLOAT_INPUT,
+                (suffix + "_mx_ink_middle_force").c_str(), (suffix + " MX Ink Middle Force").c_str());
+            _stylusFrontClickActions[i] = createAction(_actionSet, XR_ACTION_TYPE_BOOLEAN_INPUT,
+                (suffix + "_mx_ink_front_click").c_str(), (suffix + " MX Ink Front Button").c_str());
+            _stylusFrontDoubleTapActions[i] = createAction(_actionSet, XR_ACTION_TYPE_BOOLEAN_INPUT,
+                (suffix + "_mx_ink_front_double_tap").c_str(), (suffix + " MX Ink Front Double Tap").c_str());
+            _stylusBackClickActions[i] = createAction(_actionSet, XR_ACTION_TYPE_BOOLEAN_INPUT,
+                (suffix + "_mx_ink_back_click").c_str(), (suffix + " MX Ink Back Button").c_str());
+            _stylusBackDoubleTapActions[i] = createAction(_actionSet, XR_ACTION_TYPE_BOOLEAN_INPUT,
+                (suffix + "_mx_ink_back_double_tap").c_str(), (suffix + " MX Ink Back Double Tap").c_str());
+            _stylusSystemClickActions[i] = createAction(_actionSet, XR_ACTION_TYPE_BOOLEAN_INPUT,
+                (suffix + "_mx_ink_system_click").c_str(), (suffix + " MX Ink System Button").c_str());
+            _stylusDockedActions[i] = createAction(_actionSet, XR_ACTION_TYPE_BOOLEAN_INPUT,
+                (suffix + "_mx_ink_docked").c_str(), (suffix + " MX Ink Docked").c_str());
+        }
     }
 
     // ── 3. Suggest interaction profile bindings ───────────────────────────────
@@ -380,6 +419,40 @@ bool VROInputControllerOpenXR::createActionSet(XrInstance instance, XrSession se
         }
     }
 
+    if (_logitechStylusAvailable) {
+        const VROOpenXRLogitechStylusActions stylusActions{
+            {_leftAimPoseAction, _rightAimPoseAction},
+            {_leftGripPoseAction, _rightGripPoseAction},
+            {_leftTriggerAction, _rightTriggerAction},
+            {_stylusTipPoseActions[0], _stylusTipPoseActions[1]},
+            {_stylusTipForceActions[0], _stylusTipForceActions[1]},
+            {_stylusMiddleForceActions[0], _stylusMiddleForceActions[1]},
+            {_stylusFrontClickActions[0], _stylusFrontClickActions[1]},
+            {_stylusFrontDoubleTapActions[0], _stylusFrontDoubleTapActions[1]},
+            {_stylusBackClickActions[0], _stylusBackClickActions[1]},
+            {_stylusBackDoubleTapActions[0], _stylusBackDoubleTapActions[1]},
+            {_stylusSystemClickActions[0], _stylusSystemClickActions[1]},
+            {_stylusDockedActions[0], _stylusDockedActions[1]},
+            {_leftVibrateAction, _rightVibrateAction}
+        };
+        const auto stylusBindings = VROOpenXRLogitechStylusBindings(true, stylusActions, makePath);
+        const auto usableStylusBindings = resolvedBindings(stylusBindings.data(),
+            static_cast<uint32_t>(stylusBindings.size()));
+        if (!usableStylusBindings.empty()) {
+            XrInteractionProfileSuggestedBinding stylusInfo = {XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+            stylusInfo.interactionProfile = _logitechStylusProfilePath;
+            stylusInfo.countSuggestedBindings = static_cast<uint32_t>(usableStylusBindings.size());
+            stylusInfo.suggestedBindings = usableStylusBindings.data();
+            const XrResult stylusResult = xrSuggestInteractionProfileBindings(instance, &stylusInfo);
+            if (XR_FAILED(stylusResult)) {
+                ALOGW("MX Ink interaction profile suggestion rejected: %d", stylusResult);
+            } else {
+                ALOGI("MX Ink interaction profile bindings suggested (%u paths)",
+                      stylusInfo.countSuggestedBindings);
+            }
+        }
+    }
+
     // ── 4. Attach action set to session ───────────────────────────────────────
     XrSessionActionSetsAttachInfo attachInfo = { XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO };
     attachInfo.actionSets      = &_actionSet;
@@ -398,6 +471,84 @@ bool VROInputControllerOpenXR::createActionSet(XrInstance instance, XrSession se
 
     ALOGV("OpenXR action set created and attached (M2 — full dual-controller)");
     return true;
+}
+
+void VROInputControllerOpenXR::updateSpatialStylusSample(
+        XrSession session, XrSpace baseSpace, XrTime time) {
+    VROSpatialStylusSample sample{};
+    if (!_logitechStylusAvailable || _logitechStylusProfilePath == XR_NULL_PATH) {
+        _spatialStylusSample = sample;
+        return;
+    }
+
+    auto readFloat = [&](XrAction action) -> float {
+        if (action == XR_NULL_HANDLE) return 0.0f;
+        XrActionStateGetInfo get = {XR_TYPE_ACTION_STATE_GET_INFO};
+        get.action = action;
+        XrActionStateFloat state = {XR_TYPE_ACTION_STATE_FLOAT};
+        if (XR_FAILED(xrGetActionStateFloat(session, &get, &state)) || !state.isActive) return 0.0f;
+        return std::max(0.0f, std::min(1.0f, state.currentState));
+    };
+    auto readBool = [&](XrAction action) -> bool {
+        if (action == XR_NULL_HANDLE) return false;
+        XrActionStateGetInfo get = {XR_TYPE_ACTION_STATE_GET_INFO};
+        get.action = action;
+        XrActionStateBoolean state = {XR_TYPE_ACTION_STATE_BOOLEAN};
+        return XR_SUCCEEDED(xrGetActionStateBoolean(session, &get, &state)) &&
+               state.isActive && state.currentState;
+    };
+    auto locatePose = [&](XrAction action, XrSpace space, float *position, float *orientation) -> bool {
+        if (action == XR_NULL_HANDLE || space == XR_NULL_HANDLE) return false;
+        XrActionStateGetInfo get = {XR_TYPE_ACTION_STATE_GET_INFO};
+        get.action = action;
+        XrActionStatePose state = {XR_TYPE_ACTION_STATE_POSE};
+        if (XR_FAILED(xrGetActionStatePose(session, &get, &state)) || !state.isActive) return false;
+        XrSpaceLocation location = {XR_TYPE_SPACE_LOCATION};
+        if (XR_FAILED(xrLocateSpace(space, baseSpace, time, &location))) return false;
+        const XrSpaceLocationFlags required =
+            XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        if ((location.locationFlags & required) != required) return false;
+        position[0] = location.pose.position.x;
+        position[1] = location.pose.position.y;
+        position[2] = location.pose.position.z;
+        orientation[0] = location.pose.orientation.x;
+        orientation[1] = location.pose.orientation.y;
+        orientation[2] = location.pose.orientation.z;
+        orientation[3] = location.pose.orientation.w;
+        return true;
+    };
+
+    for (int hand = 0; hand < 2; ++hand) {
+        XrInteractionProfileState current = {XR_TYPE_INTERACTION_PROFILE_STATE};
+        if (XR_FAILED(xrGetCurrentInteractionProfile(session, _logitechStylusHandPaths[hand], &current)) ||
+            current.interactionProfile != _logitechStylusProfilePath) {
+            continue;
+        }
+
+        sample.active = true;
+        sample.hand = hand;
+        sample.time = time;
+        sample.tipPressure = readFloat(_stylusTipForceActions[hand]);
+        sample.middlePressure = readFloat(_stylusMiddleForceActions[hand]);
+        sample.frontPressed = readBool(_stylusFrontClickActions[hand]);
+        sample.frontDoubleTap = readBool(_stylusFrontDoubleTapActions[hand]);
+        sample.backPressed = readBool(_stylusBackClickActions[hand]);
+        sample.backDoubleTap = readBool(_stylusBackDoubleTapActions[hand]);
+        sample.systemPressed = readBool(_stylusSystemClickActions[hand]);
+        sample.docked = readBool(_stylusDockedActions[hand]);
+
+        const XrAction aimAction = hand == 0 ? _leftAimPoseAction : _rightAimPoseAction;
+        const XrAction gripAction = hand == 0 ? _leftGripPoseAction : _rightGripPoseAction;
+        const XrSpace aimSpace = hand == 0 ? _leftSpace : _rightSpace;
+        const XrSpace gripSpace = hand == 0 ? _leftGripSpace : _rightGripSpace;
+        const bool tipTracked = locatePose(_stylusTipPoseActions[hand], _stylusTipSpaces[hand],
+                                           sample.tipPosition, sample.tipOrientation);
+        locatePose(aimAction, aimSpace, sample.aimPosition, sample.aimOrientation);
+        locatePose(gripAction, gripSpace, sample.gripPosition, sample.gripOrientation);
+        sample.tracked = tipTracked;
+        break;
+    }
+    _spatialStylusSample = sample;
 }
 
 void VROInputControllerOpenXR::logActiveInteractionProfiles(XrSession session) {
@@ -436,6 +587,10 @@ void VROInputControllerOpenXR::logActiveInteractionProfiles(XrSession session) {
 }
 
 void VROInputControllerOpenXR::destroySpaces() {
+    for (auto &space : _stylusTipSpaces) {
+        if (space != XR_NULL_HANDLE) xrDestroySpace(space);
+        space = XR_NULL_HANDLE;
+    }
     if (_leftSpace     != XR_NULL_HANDLE) { xrDestroySpace(_leftSpace);     _leftSpace     = XR_NULL_HANDLE; }
     if (_rightSpace    != XR_NULL_HANDLE) { xrDestroySpace(_rightSpace);    _rightSpace    = XR_NULL_HANDLE; }
     if (_leftGripSpace  != XR_NULL_HANDLE) { xrDestroySpace(_leftGripSpace);  _leftGripSpace  = XR_NULL_HANDLE; }
@@ -446,6 +601,15 @@ void VROInputControllerOpenXR::destroySpaces() {
 bool VROInputControllerOpenXR::createActionSpaces(XrSession session) {
     XrActionSpaceCreateInfo spaceInfo = { XR_TYPE_ACTION_SPACE_CREATE_INFO };
     spaceInfo.poseInActionSpace = { {0, 0, 0, 1}, {0, 0, 0} };  // identity
+
+    for (int i = 0; i < 2; ++i) {
+        if (_stylusTipPoseActions[i] == XR_NULL_HANDLE) continue;
+        spaceInfo.action = _stylusTipPoseActions[i];
+        if (XR_FAILED(xrCreateActionSpace(session, &spaceInfo, &_stylusTipSpaces[i]))) {
+            _stylusTipSpaces[i] = XR_NULL_HANDLE;
+            ALOGW("MX Ink tip pose space unavailable for hand %d", i);
+        }
+    }
 
     spaceInfo.action = _leftAimPoseAction;
     XrResult r = xrCreateActionSpace(session, &spaceInfo, &_leftSpace);
@@ -513,7 +677,9 @@ void VROInputControllerOpenXR::onProcess(XrSession session, XrSpace baseSpace,
     XrActionsSyncInfo syncInfo  = { XR_TYPE_ACTIONS_SYNC_INFO };
     syncInfo.activeActionSets      = &activeSet;
     syncInfo.countActiveActionSets = 1;
-    xrSyncActions(session, &syncInfo);
+    const XrResult syncResult = xrSyncActions(session, &syncInfo);
+    if (XR_SUCCEEDED(syncResult)) updateSpatialStylusSample(session, baseSpace, time);
+    else _spatialStylusSample = VROSpatialStylusSample{};
 
     // The head pose, to JS — throttled to 10 Hz. Every other input controller
     // (AR, Cardboard, Daydream, OVR) calls this from its own onProcess and

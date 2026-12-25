@@ -200,6 +200,11 @@ public class Renderer {
         nativeSetHandJointsEnabled(mNativeRef, enabled);
     }
 
+    /** Enable the per-frame Logitech MX Ink spatial sample callback (Quest only). */
+    public void setSpatialStylusEnabled(boolean enabled) {
+        nativeSetSpatialStylusEnabled(mNativeRef, enabled);
+    }
+
     /**
      * Report the hand joints to {@link ViroViewOpenXR}'s hand update listener
      * (Quest only). Off by default; while off nothing is copied or sent.
@@ -587,6 +592,7 @@ public class Renderer {
                                             float amplitude, float durationSec);
     private native void nativeSetHandTrackingEnabled(long nativeRenderer, boolean enabled);
     private native void nativeSetHandJointsEnabled(long nativeRenderer, boolean enabled);
+    private native void nativeSetSpatialStylusEnabled(long nativeRenderer, boolean enabled);
     private native void nativeSetHandUpdateEnabled(long nativeRenderer, boolean enabled);
     private native void nativeSetHandOcclusionEnabled(long nativeRenderer, boolean enabled);
     private native void nativeSetHandOutlineEnabled(long nativeRenderer, boolean enabled);
