@@ -22,6 +22,7 @@ int main() {
         actions.systemClick[i] = action(19 + i);
         actions.docked[i] = action(21 + i);
         actions.haptic[i] = action(23 + i);
+        actions.trigger[i] = action(25 + i);
     }
 
     std::map<XrPath, std::string> paths;
@@ -35,7 +36,7 @@ int main() {
     assert(paths.empty());
 
     const auto bindings = VROOpenXRLogitechStylusBindings(true, actions, makePath);
-    assert(bindings.size() == 24);
+    assert(bindings.size() == 26);
     std::set<std::pair<std::string, XrAction>> actual;
     for (const auto &binding : bindings) {
         assert(binding.action != XR_NULL_HANDLE);
@@ -43,12 +44,13 @@ int main() {
         actual.insert({paths.at(binding.binding), binding.action});
     }
 
-    assert(actual.size() == 24);
+    assert(actual.size() == 26);
     const char *hands[] = {"/user/hand/left", "/user/hand/right"};
     for (int i = 0; i < 2; ++i) {
         const std::string hand = hands[i];
         assert(actual.count({hand + "/input/tip_logitech/force", actions.tipForce[i]}) == 1);
         assert(actual.count({hand + "/input/cluster_middle_logitech/force", actions.middleForce[i]}) == 1);
+        assert(actual.count({hand + "/input/cluster_middle_logitech/force", actions.trigger[i]}) == 1);
         assert(actual.count({hand + "/input/cluster_front_logitech/click", actions.frontClick[i]}) == 1);
         assert(actual.count({hand + "/input/cluster_back_logitech/click", actions.backClick[i]}) == 1);
         assert(actual.count({hand + "/input/tip_logitech/pose", actions.tipPose[i]}) == 1);
@@ -59,6 +61,6 @@ int main() {
     partial.tipPose[0] = XR_NULL_HANDLE;
     partial.backDoubleTap[1] = XR_NULL_HANDLE;
     const auto reduced = VROOpenXRLogitechStylusBindings(true, partial, makePath);
-    assert(reduced.size() == 22);
+    assert(reduced.size() == 24);
     return 0;
 }

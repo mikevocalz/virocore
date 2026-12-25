@@ -10,6 +10,7 @@ static constexpr const char *kVROOpenXRLogitechStylusProfile =
 struct VROOpenXRLogitechStylusActions {
     XrAction aim[2];
     XrAction grip[2];
+    XrAction trigger[2];
     XrAction tipPose[2];
     XrAction tipForce[2];
     XrAction middleForce[2];
@@ -40,6 +41,9 @@ inline std::vector<XrActionSuggestedBinding> VROOpenXRLogitechStylusBindings(
         const std::string hand = hands[i];
         add(actions.aim[i], hand + "/input/aim/pose");
         add(actions.grip[i], hand + "/input/grip/pose");
+        // The profile replaces Meta's emulation of a Touch controller, where the
+        // middle button was the trigger, so the pen's hand keeps its clicks.
+        add(actions.trigger[i], hand + "/input/cluster_middle_logitech/force");
         add(actions.tipPose[i], hand + "/input/tip_logitech/pose");
         add(actions.tipForce[i], hand + "/input/tip_logitech/force");
         add(actions.middleForce[i], hand + "/input/cluster_middle_logitech/force");

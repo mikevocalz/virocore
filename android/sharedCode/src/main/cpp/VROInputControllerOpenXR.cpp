@@ -423,6 +423,7 @@ bool VROInputControllerOpenXR::createActionSet(XrInstance instance, XrSession se
         const VROOpenXRLogitechStylusActions stylusActions{
             {_leftAimPoseAction, _rightAimPoseAction},
             {_leftGripPoseAction, _rightGripPoseAction},
+            {_leftTriggerAction, _rightTriggerAction},
             {_stylusTipPoseActions[0], _stylusTipPoseActions[1]},
             {_stylusTipForceActions[0], _stylusTipForceActions[1]},
             {_stylusMiddleForceActions[0], _stylusMiddleForceActions[1]},
