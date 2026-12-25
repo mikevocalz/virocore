@@ -42,8 +42,8 @@ jobs:
         include:
           - arch: arm64
             runner: macos-15
-          # Builds the same targets for Intel Macs. These images have no GPU that Metal can
-          # use, so only the arm64 job draws.
+          # Builds the same targets for Intel Macs. It draws too when its image has a GPU that
+          # Metal can use; the arm64 job always has to.
           - arch: x86_64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
@@ -78,8 +78,15 @@ jobs:
         run: |
           cmake -S tests/metal -B build/metal-tests -G Ninja -DVIRO_WITH_RIVE=ON
           cmake --build build/metal-tests -- -k 0
+      - name: Look for a Metal GPU
+        id: gpu
+        run: |
+          system_profiler SPDisplaysDataType
+          name=$(swift -e 'import Metal; print(MTLCreateSystemDefaultDevice()?.name ?? "")')
+          echo "Metal device: ${name:-none}"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - name: Test the renderer on Metal
-        if: matrix.arch == 'arm64'
+        if: matrix.arch == 'arm64' || steps.gpu.outputs.name != ''
         env:
           MTL_DEBUG_LAYER: "1"
         run: build/metal-tests/viro_metal_tests
