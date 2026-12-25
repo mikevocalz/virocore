@@ -1215,7 +1215,7 @@
 		1EBED677D26101A3CEA9C982 /* VROGLTFLoader.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; name = VROGLTFLoader.cpp; path = ../ViroRenderer/VROGLTFLoader.cpp; sourceTree = "<absolute>"; };
 		1EDF1DBF424CAF01359F46F9 /* VROGeometrySource.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; name = VROGeometrySource.cpp; path = ../ViroRenderer/VROGeometrySource.cpp; sourceTree = "<absolute>"; };
 		20D07198C9F4484D7EF538E1 /* libViroKitVisionOS.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libViroKitVisionOS.a; sourceTree = BUILT_PRODUCTS_DIR; };
-		26E4B84C8AEDD37FFB900B15 /* VRORiveContentSurface.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; path = VRORiveContentSurface.cpp; sourceTree = "<group>"; };
+		26E4B84C8AEDD37FFB900B15 /* VRORiveContentSurface.cpp */ = {isa = PBXFileReference; explicitFileType = sourcecode.cpp.objcpp; includeInIndex = 1; path = VRORiveContentSurface.cpp; sourceTree = "<group>"; };
 		2A37B3B1D9815D269E38ACA8 /* VROOBJLoader.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; name = VROOBJLoader.cpp; path = ../ViroRenderer/VROOBJLoader.cpp; sourceTree = "<absolute>"; };
 		2B0A44033DC54ADA8FB7E272 /* VROAudioPlayerStreamiOS.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = VROAudioPlayerStreamiOS.h; sourceTree = "<group>"; };
 		2C0EE586BA015FD9A6128A95 /* VROShapeUtils.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; name = VROShapeUtils.cpp; path = ../ViroRenderer/VROShapeUtils.cpp; sourceTree = "<absolute>"; };
@@ -1276,7 +1276,7 @@
 		76BEFF8B99504365607C4205 /* VROPolyline.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; name = VROPolyline.cpp; path = ../ViroRenderer/VROPolyline.cpp; sourceTree = "<absolute>"; };
 		76CB75800A3DC8EB43374A73 /* libViroKitVisionOS.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libViroKitVisionOS.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		77C0D592A7982B45593D8423 /* VROMaterialSubstrate.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; name = VROMaterialSubstrate.cpp; path = ../ViroRenderer/VROMaterialSubstrate.cpp; sourceTree = "<absolute>"; };
-		788BA9A7B7D89B9D73C309CD /* VRORiveContent.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; path = VRORiveContent.cpp; sourceTree = "<group>"; };
+		788BA9A7B7D89B9D73C309CD /* VRORiveContent.cpp */ = {isa = PBXFileReference; explicitFileType = sourcecode.cpp.objcpp; includeInIndex = 1; path = VRORiveContent.cpp; sourceTree = "<group>"; };
 		79B79BA198DD0A9A58DF9025 /* advancing_front.cc */ = {isa = PBXFileReference; includeInIndex = 1; name = advancing_front.cc; path = ../ViroRenderer/poly2tri/sweep/advancing_front.cc; sourceTree = "<absolute>"; };
 		7DFBCFBB7939167EA051C83A /* VROStringUtil.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; name = VROStringUtil.cpp; path = ../ViroRenderer/VROStringUtil.cpp; sourceTree = "<absolute>"; };
 		87F3FD70F5C17068B15E06BC /* VROARWorldMesh.cpp */ = {isa = PBXFileReference; explicitFileType = sourcecode.cpp.objcpp; includeInIndex = 1; path = VROARWorldMesh.cpp; sourceTree = "<group>"; };
