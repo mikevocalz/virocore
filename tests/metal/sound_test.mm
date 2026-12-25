@@ -123,6 +123,99 @@ struct Output {
     float totalRms() const { return hypotf(leftRms(), rightRms()); }
 };
 
+// How Apple's environment node renders first order ambisonics and channel beds of a source to
+// the left, then to the right. Printed when the sound field test fails.
+void printAmbienceBeds() {
+    struct Layout { const char *name; AudioChannelLayoutTag tag; int channels; std::vector<float> left, right; };
+    const Layout layouts[] = {
+        { "ACN SN3D",   kAudioChannelLayoutTag_HOA_ACN_SN3D | 4, 4, { 1, 1, 0, 0 }, { 1, -1, 0, 0 } },
+        { "ACN SN3D 9", kAudioChannelLayoutTag_HOA_ACN_SN3D | 9, 9, { 1, 1 }, { 1, -1 } },
+        { "ACN N3D",    kAudioChannelLayoutTag_HOA_ACN_N3D | 4,  4, { 1, 1, 0, 0 }, { 1, -1, 0, 0 } },
+        { "B format",   kAudioChannelLayoutTag_Ambisonic_B_Format, 4, { 1, 0, 1, 0 }, { 1, 0, -1, 0 } },
+        { "quad",       kAudioChannelLayoutTag_Quadraphonic, 4, { 1, 0, 1, 0 }, { 0, 1, 0, 1 } },
+        { "cube",       kAudioChannelLayoutTag_Cube, 8, { 1, 0, 1, 0, 1, 0, 1, 0 }, { 0, 1, 0, 1, 0, 1, 0, 1 } },
+    };
+    const std::pair<const char *, AVAudio3DMixingSourceMode> modes[] = {
+        { "ambience bed", AVAudio3DMixingSourceModeAmbienceBed },
+        { "point source", AVAudio3DMixingSourceModePointSource },
+    };
+    const std::pair<const char *, AVAudio3DMixingRenderingAlgorithm> algorithms[] = {
+        { "auto", AVAudio3DMixingRenderingAlgorithmAuto },
+        { "hrtf hq", AVAudio3DMixingRenderingAlgorithmHRTFHQ },
+        { "hrtf", AVAudio3DMixingRenderingAlgorithmHRTF },
+        { "spherical head", AVAudio3DMixingRenderingAlgorithmSphericalHead },
+        { "sound field", AVAudio3DMixingRenderingAlgorithmSoundField },
+        { "equal power", AVAudio3DMixingRenderingAlgorithmEqualPowerPanning },
+    };
+    const AVAudioFrameCount kFrames = 512;
+    for (const Layout &layout : layouts) {
+        for (const auto &mode : modes) {
+            for (const auto &algorithm : algorithms) {
+                std::string line = std::string("  bed: ") + layout.name + ", " + mode.first + ", " + algorithm.first + ":";
+                for (const std::vector<float> &gains : { layout.left, layout.right }) {
+                    @autoreleasepool {
+                        @try {
+                            AVAudioEngine *engine = [[[AVAudioEngine alloc] init] autorelease];
+                            AVAudioFormat *stereo = [[[AVAudioFormat alloc] initStandardFormatWithSampleRate:kSampleRate
+                                                                                                    channels:2] autorelease];
+                            NSError *error = nil;
+                            [engine enableManualRenderingMode:AVAudioEngineManualRenderingModeOffline format:stereo
+                                            maximumFrameCount:kFrames error:&error];
+                            AVAudioEnvironmentNode *environment = [[[AVAudioEnvironmentNode alloc] init] autorelease];
+                            [engine attachNode:environment];
+                            [engine connect:environment to:engine.mainMixerNode format:stereo];
+                            environment.outputType = AVAudioEnvironmentOutputTypeHeadphones;
+                            AVAudioChannelLayout *channelLayout =
+                                [[[AVAudioChannelLayout alloc] initWithLayoutTag:layout.tag] autorelease];
+                            AVAudioFormat *format = [[[AVAudioFormat alloc] initStandardFormatWithSampleRate:kSampleRate
+                                                                                channelLayout:channelLayout] autorelease];
+                            __block size_t frame = 0;
+                            const std::vector<float> channelGains = gains;
+                            AVAudioSourceNode *node = [[[AVAudioSourceNode alloc] initWithFormat:format
+                                renderBlock:^OSStatus(BOOL *silence, const AudioTimeStamp *time, AVAudioFrameCount count,
+                                                      AudioBufferList *data) {
+                                for (UInt32 c = 0; c < data->mNumberBuffers; c++) {
+                                    float *samples = (float *)data->mBuffers[c].mData;
+                                    const float gain = c < channelGains.size() ? channelGains[c] * kAmplitude : 0;
+                                    for (AVAudioFrameCount i = 0; i < count; i++) {
+                                        samples[i] = gain * sinf(2 * M_PI * kFrequency * (frame + i) / kSampleRate);
+                                    }
+                                }
+                                frame += count;
+                                *silence = NO;
+                                return noErr;
+                            }] autorelease];
+                            [engine attachNode:node];
+                            [engine connect:node to:environment format:format];
+                            node.renderingAlgorithm = algorithm.second;
+                            node.sourceMode = mode.second;
+                            node.position = AVAudioMake3DPoint(0, 0, -1);
+                            if (![engine startAndReturnError:&error]) {
+                                line += " does not start";
+                                continue;
+                            }
+                            AVAudioPCMBuffer *buffer = [[[AVAudioPCMBuffer alloc] initWithPCMFormat:stereo
+                                                                                      frameCapacity:kFrames] autorelease];
+                            for (int i = 0; i < 20; i++) {
+                                [engine renderOffline:kFrames toBuffer:buffer error:&error];
+                            }
+                            for (int c = 0; c < 2; c++) {
+                                const float *samples = buffer.floatChannelData[c];
+                                line += " " + std::to_string(Output::rms(std::vector<float>(samples, samples + kFrames), 0, kFrames));
+                            }
+                            line += ";";
+                            [engine stop];
+                        } @catch (NSException *exception) {
+                            line += std::string(" ") + exception.reason.UTF8String + ";";
+                        }
+                    }
+                }
+                std::printf("%s\n", line.c_str());
+            }
+        }
+    }
+}
+
 class SoundTests {
 public:
     explicit SoundTests(std::shared_ptr<VRODriverVisionOS> driver) :
@@ -341,6 +434,7 @@ private:
     }
 
     void testSoundField() {
+        const int failuresBefore = gFailures;
         std::shared_ptr<TestDelegate> delegate = std::make_shared<TestDelegate>();
         std::shared_ptr<VROSound> sound = newLoop(_soundField, VROSoundType::SoundField);
         sound->setDelegate(delegate);
@@ -358,6 +452,9 @@ private:
         output = render(0.5f);
         expect(output.leftRms() > 1.2f * output.rightRms(),
                "and back on the left when the listener turns too", output.leftRms(), output.rightRms());
+        if (gFailures > failuresBefore) {
+            printAmbienceBeds();
+        }
         setListener({ 0, 0, 0 }, 0);
         waitFor([&] { return delegate->ready > 0; });
         expect(delegate->failed == 0, delegate->error.empty() ? "no failure" : delegate->error.c_str());
