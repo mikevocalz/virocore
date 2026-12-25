@@ -134,6 +134,9 @@ jobs:
             virocore/apple/rive/out
             virocore/apple/rive/dependencies
           key: ${{ steps.rive.outputs.cache-primary-key }}
+      - name: Get the Metal compiler
+        # Xcode 26 downloads it separately, and not every runner image has it.
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Build ViroKit.xcframework
         run: virocore/ios/build_visionos.sh Release
       - name: Link the test app for the device and the simulator
