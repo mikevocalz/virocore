@@ -2786,7 +2786,7 @@ void VROSceneRendererOpenXR::reportSpatialStylus(XrTime time) {
 
     JNIEnv *env = nullptr;
     if (_jvm->GetEnv((void **)&env, JNI_VERSION_1_6) != JNI_OK || env == nullptr) return;
-    constexpr jsize kFloatCount = 33;
+    constexpr jsize kFloatCount = 34;
     if (_spatialStylusArray == nullptr) {
         jfloatArray local = env->NewFloatArray(kFloatCount);
         if (local == nullptr) { env->ExceptionClear(); return; }
@@ -2817,7 +2817,10 @@ void VROSceneRendererOpenXR::reportSpatialStylus(XrTime time) {
     for (int i = 0; i < 4; ++i) values[21 + i] = sample.aimOrientation[i];
     for (int i = 0; i < 3; ++i) values[25 + i] = sample.gripPosition[i];
     for (int i = 0; i < 4; ++i) values[28 + i] = sample.gripOrientation[i];
-    values[32] = sample.timestampMs;
+    // A float holds a day of milliseconds only to 8 ms, too coarse to tell two
+    // frames apart, so the seconds and the milliseconds within them go apart.
+    values[32] = static_cast<float>(sample.time / 1000000000);
+    values[33] = static_cast<float>(sample.time % 1000000000) / 1000000.0f;
 
     env->SetFloatArrayRegion(_spatialStylusArray, 0, kFloatCount, values);
     env->CallVoidMethod(_jview, _onSpatialStylusMethod, _spatialStylusArray);

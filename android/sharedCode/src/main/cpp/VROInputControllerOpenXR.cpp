@@ -526,7 +526,7 @@ void VROInputControllerOpenXR::updateSpatialStylusSample(
 
         sample.active = true;
         sample.hand = hand;
-        sample.timestampMs = static_cast<float>(time) / 1000000.0f;
+        sample.time = time;
         sample.tipPressure = readFloat(_stylusTipForceActions[hand]);
         sample.middlePressure = readFloat(_stylusMiddleForceActions[hand]);
         sample.frontPressed = readBool(_stylusFrontClickActions[hand]);

@@ -1177,8 +1177,9 @@ public class ViroViewOpenXR extends ViroView {
      * Receives the active Logitech MX Ink sample on the render thread. Layout:
      * active, tracked, hand, tipForce, middleForce, frontClick, frontDoubleTap,
      * backClick, backDoubleTap, systemClick, docked, tip xyz+quat, aim xyz+quat,
-     * grip xyz+quat, timestampMs. The array is reused; copy values that outlive
-     * the callback and keep work short.
+     * grip xyz+quat, then the pose time as whole seconds and the milliseconds
+     * within that second. The array is reused; copy values that outlive the
+     * callback and keep work short.
      */
     public interface SpatialStylusListener {
         void onSpatialStylus(float[] sample);

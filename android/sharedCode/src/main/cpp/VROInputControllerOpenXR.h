@@ -56,7 +56,7 @@ struct VROSpatialStylusSample {
     float aimOrientation[4] = {0, 0, 0, 1};
     float gripPosition[3] = {};
     float gripOrientation[4] = {0, 0, 0, 1};
-    float timestampMs = 0;
+    XrTime time = 0;
 };
 
 class VROInputControllerOpenXR : public VROInputControllerBase {
