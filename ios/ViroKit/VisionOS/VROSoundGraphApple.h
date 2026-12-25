@@ -43,8 +43,8 @@ struct VROSoundSource {
     std::shared_ptr<VROSoundVoice> voice;
     // Set, and retained, while it is in the engine.
     AVAudioSourceNode *node = nil;
-    // As node, for a SoundField. An environment node that has played a mono source plays
-    // ambisonics without direction, so sound fields do not share the one of Spatial sources.
+    // As node, for a SoundField. An environment node plays ambisonics without direction once a
+    // source has been removed from it while the engine runs, so each sound field has its own.
     AVAudioEnvironmentNode *environment = nil;
 
     bool playing = false;
