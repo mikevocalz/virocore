@@ -30,7 +30,7 @@
 #include <memory>
 #include <mutex>
 #include <jni.h>
-#include "VROHandJointsOpenXR.h"
+#include "VROHandJointsFrame.h"
 
 class VROHandUpdateOpenXR : public std::enable_shared_from_this<VROHandUpdateOpenXR> {
 public:

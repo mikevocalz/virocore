@@ -36,7 +36,7 @@
 #include "VROOpenXRRenderModel.h"
 
 class VROInputPresenterOpenXR;
-#include "VROHandJointsOpenXR.h"
+#include "VROHandJointsFrame.h"
 
 struct VROSpatialStylusSample {
     bool active = false;
