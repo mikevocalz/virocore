@@ -136,14 +136,11 @@ static std::string VROExceptionString(NSException *exception) {
     return reason ? std::string([reason UTF8String]) : "unknown exception";
 }
 
-// Raises what AVAudioEngine raises.
+// The new node is attached but not connected. This and connectToMixer raise what AVAudioEngine
+// raises.
 AVAudioEnvironmentNode *VROSoundGraph::newEnvironment() {
     AVAudioEnvironmentNode *environment = [[[AVAudioEnvironmentNode alloc] init] autorelease];
     [_engine attachNode:environment];
-    [_engine connect:environment
-                  to:[_engine mainMixerNode]
-              format:[[[AVAudioFormat alloc] initStandardFormatWithSampleRate:kSampleRate
-                                                                     channels:2] autorelease]];
 #if VRO_PLATFORM_MACOS
     // Detecting the output is not possible in manual rendering mode.
     environment.outputType = isManual() ? AVAudioEnvironmentOutputTypeHeadphones
@@ -155,6 +152,13 @@ AVAudioEnvironmentNode *VROSoundGraph::newEnvironment() {
     // The listener stays at the origin and turns; sources are placed relative to it.
     environment.listenerPosition = AVAudioMake3DPoint(0, 0, 0);
     return environment;
+}
+
+void VROSoundGraph::connectToMixer(AVAudioEnvironmentNode *environment) {
+    [_engine connect:environment
+                  to:[_engine mainMixerNode]
+              format:[[[AVAudioFormat alloc] initStandardFormatWithSampleRate:kSampleRate
+                                                                     channels:2] autorelease]];
 }
 
 /*
@@ -190,9 +194,9 @@ bool VROSoundGraph::prepare(std::string *error) {
             return false;
         }
 
-        AVAudioEnvironmentNode *environment = newEnvironment(), *fieldEnvironment = newEnvironment();
+        AVAudioEnvironmentNode *environment = newEnvironment();
+        connectToMixer(environment);
         _environment = [environment retain];
-        _fieldEnvironment = [fieldEnvironment retain];
     } @catch (NSException *exception) {
         *error = "Failed to build the sound engine: " + VROExceptionString(exception);
         return false;
@@ -343,8 +347,6 @@ void VROSoundGraph::shutdown() {
     }
     [_environment release];
     _environment = nil;
-    [_fieldEnvironment release];
-    _fieldEnvironment = nil;
     [_engine release];
     _engine = nil;
 }
@@ -447,17 +449,28 @@ bool VROSoundGraph::attach(std::shared_ptr<VROSoundSource> source, std::string *
         return noErr;
     }];
 
-    const bool inEnvironment = source->type != VROSoundType::Normal;
+    AVAudioEnvironmentNode *environment = nil;
     @try {
         [_engine attachNode:node];
-        AVAudioNode *destination = source->type == VROSoundType::SoundField ? _fieldEnvironment
-                                 : inEnvironment ? _environment : [_engine mainMixerNode];
+        if (source->type == VROSoundType::SoundField) {
+            environment = newEnvironment();
+            orient(environment);
+        } else if (source->type == VROSoundType::Spatial) {
+            environment = _environment;
+        }
+        AVAudioNode *destination = environment;
+        if (!destination) {
+            destination = [_engine mainMixerNode];
+        }
         [_engine connect:node to:destination format:format];
-        if (inEnvironment) {
+        if (environment) {
             node.renderingAlgorithm = AVAudio3DMixingRenderingAlgorithmAuto;
             node.sourceMode = source->type == VROSoundType::SoundField
                                   ? AVAudio3DMixingSourceModeAmbienceBed
                                   : AVAudio3DMixingSourceModeSpatializeIfMono;
+        }
+        if (environment && environment != _environment) {
+            connectToMixer(environment);
         }
     } @catch (NSException *exception) {
         *error = "The sound engine refused the sound: " + VROExceptionString(exception);
@@ -465,9 +478,15 @@ bool VROSoundGraph::attach(std::shared_ptr<VROSoundSource> source, std::string *
             [_engine detachNode:node];
         }
         [node release];
+        if (environment && environment != _environment) {
+            [_engine detachNode:environment];
+        }
         return false;
     }
     source->node = node;
+    if (environment != _environment) {
+        source->environment = [environment retain];
+    }
     _sources.push_back(source);
     applyGainAndPosition(*source);
     return true;
@@ -478,6 +497,11 @@ void VROSoundGraph::detach(VROSoundSource &source) {
         [_engine detachNode:source.node];
         [source.node release];
         source.node = nil;
+    }
+    if (source.environment) {
+        [_engine detachNode:source.environment];
+        [source.environment release];
+        source.environment = nil;
     }
 }
 
@@ -557,17 +581,22 @@ void VROSoundGraph::applyGainAndPosition(VROSoundSource &source) {
     }
 }
 
+void VROSoundGraph::orient(AVAudioEnvironmentNode *environment) {
+    environment.listenerVectorOrientation =
+        AVAudioMake3DVectorOrientation(AVAudioMake3DVector(_listenerForward.x, _listenerForward.y, _listenerForward.z),
+                                       AVAudioMake3DVector(_listenerUp.x, _listenerUp.y, _listenerUp.z));
+}
+
 void VROSoundGraph::setListener(VROVector3f position, VROVector3f forward, VROVector3f up) {
     const bool moved = position.x != _listenerPosition.x || position.y != _listenerPosition.y ||
                        position.z != _listenerPosition.z;
     _listenerPosition = position;
     _listenerForward = forward;
     _listenerUp = up;
-    const AVAudio3DVectorOrientation orientation =
-        AVAudioMake3DVectorOrientation(AVAudioMake3DVector(forward.x, forward.y, forward.z),
-                                       AVAudioMake3DVector(up.x, up.y, up.z));
-    _environment.listenerVectorOrientation = orientation;
-    _fieldEnvironment.listenerVectorOrientation = orientation;
+    orient(_environment);
+    for (const std::shared_ptr<VROSoundSource> &source : _sources) {
+        orient(source->environment);
+    }
     if (moved) {
         for (const std::shared_ptr<VROSoundSource> &source : _sources) {
             applyGainAndPosition(*source);

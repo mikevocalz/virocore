@@ -43,6 +43,9 @@ struct VROSoundSource {
     std::shared_ptr<VROSoundVoice> voice;
     // Set, and retained, while it is in the engine.
     AVAudioSourceNode *node = nil;
+    // As node, for a SoundField. An environment node that has played a mono source plays
+    // ambisonics without direction, so sound fields do not share the one of Spatial sources.
+    AVAudioEnvironmentNode *environment = nil;
 
     bool playing = false;
     bool loop = false;
@@ -106,10 +109,8 @@ private:
     std::shared_ptr<VROSoundEndSignal> _endSignal;
 
     AVAudioEngine *_engine = nil;
+    // For Spatial sources.
     AVAudioEnvironmentNode *_environment = nil;
-    // For SoundFields. An environment node that has played a mono source plays ambisonics
-    // without direction until the engine stops.
-    AVAudioEnvironmentNode *_fieldEnvironment = nil;
     NSMutableArray *_observers = nil;
 
     // The sources that have a node in the engine.
@@ -133,6 +134,8 @@ private:
 
     bool isManual() const { return _manualSampleRate > 0; }
     AVAudioEnvironmentNode *newEnvironment();
+    void connectToMixer(AVAudioEnvironmentNode *environment);
+    void orient(AVAudioEnvironmentNode *environment);
     bool prepare(std::string *error);
     bool start(std::string *error);
     bool connectOutput(std::string *error);
