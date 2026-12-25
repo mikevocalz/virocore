@@ -148,8 +148,9 @@ void VROGlyphAtlasMetal::refreshTexture(std::shared_ptr<VRODriver> driver) {
         while (dimension > 1) { dimension >>= 1; levels++; }
         descriptor.mipmapLevelCount = levels;
         descriptor.usage = MTLTextureUsageShaderRead;
-        // Shared so the CPU can refresh level 0 in place as new glyphs are packed in.
-        descriptor.storageMode = MTLStorageModeShared;
+        // The storage mode stays at its default, which the CPU can write to refresh level 0
+        // in place as new glyphs are packed in: shared, or managed on a Mac with an Intel
+        // processor, where textures cannot be shared.
 
         // Reproduce GL_LUMINANCE_ALPHA sampling. The OpenGL path relies on a two-channel
         // texture reading back as (l, l, l, a); Metal samples RG8 literally as (r, g, 0, 1),
