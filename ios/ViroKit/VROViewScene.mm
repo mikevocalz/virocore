@@ -37,6 +37,7 @@
 #import "VROChoreographer.h"
 #import "VROInputControllerAR.h"
 #import "VROWeakProxy.h"
+#import "VROScreenAwakeHold.h"
 #import "VROViewRecorder.h"
 
 static VROVector3f const kZeroVector = VROVector3f();
@@ -49,6 +50,7 @@ static VROVector3f const kZeroVector = VROVector3f();
     std::shared_ptr<VROInputControllerAR> _inputController;
     
     CADisplayLink *_displayLink;
+    VROScreenAwakeHold *_awakeHold;
     int _frame;
 }
 
@@ -120,9 +122,8 @@ static VROVector3f const kZeroVector = VROVector3f();
     [_displayLink addToRunLoop:[NSRunLoop currentRunLoop] forMode:NSRunLoopCommonModes];
 
     /*
-     Disable going to sleep, and setup notifications.
+     Setup notifications.
      */
-    [UIApplication sharedApplication].idleTimerDisabled = YES;
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(orientationDidChange:)
                                                  name:UIApplicationDidChangeStatusBarOrientationNotification
@@ -209,7 +210,9 @@ static VROVector3f const kZeroVector = VROVector3f();
     } else if(recognizer.state == UIGestureRecognizerStateChanged) {
         // Note: we need to "negate" the rotation because the value returned is "opposite" of our platform.
         _inputController->onRotate(-recognizer.rotation); // already in radians
-    } else if(recognizer.state == UIGestureRecognizerStateEnded) {
+    } else if(recognizer.state == UIGestureRecognizerStateEnded ||
+              recognizer.state == UIGestureRecognizerStateCancelled) {
+        // A cancelled gesture (an incoming call, a system gesture) ends like a lifted finger.
         _inputController->onRotateEnd();
     }
 }
@@ -222,7 +225,9 @@ static VROVector3f const kZeroVector = VROVector3f();
         _inputController->onPinchStart(viewportTouchPos);
     } else if(recognizer.state == UIGestureRecognizerStateChanged) {
         _inputController->onPinchScale(recognizer.scale);
-    } else if(recognizer.state == UIGestureRecognizerStateEnded) {
+    } else if(recognizer.state == UIGestureRecognizerStateEnded ||
+              recognizer.state == UIGestureRecognizerStateCancelled) {
+        // A cancelled gesture (an incoming call, a system gesture) ends like a lifted finger.
         _inputController->onPinchEnd();
     }
 }
@@ -236,7 +241,10 @@ static VROVector3f const kZeroVector = VROVector3f();
         _inputController->onScreenTouchDown(viewportTouchPos);
     } else if (recognizer.state == UIGestureRecognizerStateEnded) {
         _inputController->onScreenTouchUp(viewportTouchPos);
-    } else {
+    } else if (recognizer.state == UIGestureRecognizerStateCancelled) {
+        // Cancelled is not a move: end the touch without a click so a drag does not stay live.
+        _inputController->onScreenTouchCancel(viewportTouchPos);
+    } else if (recognizer.state == UIGestureRecognizerStateChanged) {
         _inputController->onScreenTouchMove(viewportTouchPos);
     }
 }
@@ -249,6 +257,11 @@ static VROVector3f const kZeroVector = VROVector3f();
         _inputController->onScreenTouchDown(viewportTouchPos);
         _inputController->onScreenTouchUp(viewportTouchPos);
     }
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    _awakeHold = [VROScreenAwakeHold holdForView:self current:_awakeHold];
 }
 
 - (void)dealloc {

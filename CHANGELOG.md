@@ -14,6 +14,56 @@
 
 - **visionOS and macOS: colours match iOS and Android.** Material and light colours are sRGB and are converted to linear light before shading, as the OpenGL renderer does, so mid-tones are darker than before. Light temperature, the intensity of ambient lights, vertex colours and emission now count on every lighting model, and Constant materials no longer take ambient light.
 
+## v3.6.0-moyo.0 — mikevocalz/virocore fork
+
+Merged ReactVision v3.5.1 and v3.6.0. The entries under v3.6.0 and v3.5.1 below are upstream's; this section lists only what the fork does differently.
+
+### Changed
+
+- **`androidx.activity` is 1.13.1, not upstream's 1.7.0.** The camera-permission result needs 1.2 or later. The fork keeps its own newer AndroidX, media3 1.11.1 and ARCore 1.57.0 versions, so it takes the current release here too.
+- **ViroKit advertises 3.6.0, build 3600.** The podspec and `VERSION` carry the fork revision.
+
+## v3.6.0 — 22 December 2026
+
+### Added
+
+- **VPS: `rvGetVPSLocalizationJson()` reports `worldFromMap` on iOS and Android.** The inverse of the localiser's smoothed `T_map_world`, as `rvGetVPSWorldFromMap()` gives it, column-major like `renderPose`, present once the localiser has converged. It is the location's map frame in this session's world: the frame devices of different families share when they meet in a VPS location, read straight from the localiser instead of combined from `renderPose` and a camera pose taken at another instant.
+- **Android: `CameraImageListener.isReadyForCameraImage()`.** A default method, true unless overridden, asked on the render thread before a frame is copied. A listener that is busy, or wants fewer frames, skips the copy and the conversion.
+
+### Changed
+
+- **Android: AR session recording runs off the render thread (`ARSessionRecorder`, `VROARSessionARCore`).** The render thread copies the camera image into one of three pooled buffers and returns; a recorder thread repacks and encodes it, and drops a frame when all three are in use instead of stalling the camera. On a Pixel 6 Pro a release build records at 30 fps (26 to 27 before), and a debuggable one at 30 fps (6 before). Poses pair with video frames by position, as on iOS.
+- **Android: camera images for a `CameraImageListener` are converted off the render thread (`VROCameraImageListener`).** The planes are copied on the render thread and converted to rotated RGBA on a background thread, one frame in flight. `onCameraImageUpdated` still runs on the application thread; frames are skipped while one is still being converted or delivered.
+- **Android: the recording's encoder is built before its first frame.** Native passes the camera image size at start (`ARScene.onRecordingStartSuccess(ZII)V`), so a recording from a cold start no longer loses 2 to 3 frames near its start; it starts about 150 ms later, with no gap.
+
+### Fixed
+
+- **Android: a repeated ARCore frame is not recorded twice.** ARCore hands back its previous frame when no new camera image has arrived; it was recorded with the same pose time and video timestamp. It is skipped, and `stopRecording` logs how many were.
+- **Android: recording failures are handled.** JNI method lookups are checked one at a time; a half-built encoder is released when the muxer fails; no empty `video.mp4` is left when nothing was encoded; the header's codec matches the video after an HEVC to H.264 fallback; an interrupted recorder thread releases its encoder; `session.jsonl` is flushed and closed under one lock.
+- **Android: a scene torn down mid-recording stops its recording (`ARScene.dispose()`).** Its recorder thread waited for frames forever, and the native recording kept running, with the torch on, when the scene was replaced while the session lived on. `dispose()` now stops the Java recorder on its own thread (a `stopRecording()` already on its way gets that result) and stops the session's native recording when it is this scene's; a recording started by another scene on the same session is left alone.
+- **Android: `stopRecording()` and `dispose()` no longer race on the scene's native reference.** `stopRecording()` checked it and then used it while `dispose()` on another thread could free it in between; both now hold one lock.
+- **iOS: the phone auto-locks again after a Viro view closes (`VROScreenAwakeHold`).** `VROViewAR`, `VROViewScene` and `VROViewMetal` turned `UIApplication.idleTimerDisabled` on when they were created and nothing turned it off, so after the first 3D or AR screen the phone stayed awake until the app was closed. Auto-lock is now off only while a Viro view is in a window, and the last one to leave puts back the value the app had before.
+- **Android: a `ViroGeometry` no longer disappears when its node's origin leaves the view (`VROGeometry::setSources`).** A geometry's bounds are computed once and cached, and new sources did not clear them. Android attaches the geometry to its node while it is still empty, which cached a box of no size, so the whole mesh was culled as soon as that one point was off screen, and taps tested against the point instead of the mesh. New sources now clear the cached bounds, which also covers vertices changed later, on every platform.
+- **Android 17: a camera refused for good is reported (`ViroViewARCore`, `CameraPermissionHelper`).** The refusal was only reported when the activity resumed after Android's question. Once the user has refused twice, Android 17 answers without showing anything, so no resume came: the view stayed black and `StartupListener.onFailure` was never called. (Android 16 opens and closes an invisible activity, so it was reported there.) The view now hears the answer itself, through the activity's `ActivityResultRegistry`, and reports `CAMERA_PERMISSIONS_NOT_GRANTED` once. A request Android drops because another permission question is open is no longer taken for a refusal: the camera is asked for once that question closes. Both need an activity that extends androidx's `ComponentActivity` (`ReactActivity` does) and `androidx.activity` 1.2 or later in the app; without them the request works as before.
+
+## v3.5.1 — 17 December 2026
+
+### Added
+
+- **`rvGetScanDiagnosticsJson` covers anchor-placed hosts and adds `storedFeatures`, `minStoredFeatures` and `recommendedStoredFeatures`,** from ReactVisionCCA's `ScanDiagnostics`. Needs the matching ReactVisionCCA build, since the struct changed.
+
+### Changed
+
+- **Android and Quest: moving many nodes in a frame updates the scene's bounds once (`Node.updateAllUmbrellaBounds`, `CoalescedUpdater`).** Every `setPosition`, `setRotation` and `setScale` walked the whole scene on the main thread, with a JNI call for each node and descendant, so a game that moved eleven nodes a frame paid for eleven walks. Calls made in one main-thread task now cost one walk per scene. `getBoundingBox()` and `getBoundingBoxLocal()` run a pending update first, so on the main thread they never return bounds older than the last change. World transforms are still updated at once.
+
+### Fixed
+
+- **Android: the game loop no longer races the render thread (`VROGameLoop_JNI`).** `nativeCreate` and `nativeDestroy` added and removed the game loop's frame listener on the UI thread while the render thread walked the frame synchronizer's listener list without a lock, so mounting or unmounting a `ViroGameLoop` mid-frame could crash; `nativeSetFixedHz` likewise reset the fixed-step accumulator under the render thread's feet. All three now run on the render thread, as `nativeAddFrameListener` does.
+- **Android: a touch taken by a parent view ends (`ViroTouchGestureListener`).** `ACTION_CANCEL`, sent when a scroll view or a system gesture takes the touch, was ignored, so a node being dragged kept its drag and the next touch started mid-drag. It now cancels the touch: the drag ends and no click fires.
+- **iOS: a cancelled gesture ends instead of moving (`VROViewAR`, `VROViewScene`).** A cancelled pan (an incoming call, a system gesture) was sent as one more touch move, so the drag never ended; it now cancels the touch through `onScreenTouchCancel`, with no click. A cancelled pinch or rotation now ends like a lifted finger instead of being dropped mid-gesture.
+- **Web: a shader that fails to compile no longer takes the scene down (`VROShaderProgram`).** A vertex or fragment shader that failed to compile (usually a bad shader modifier) aborted, which on the web build ended the whole page. On the web build the program is now deleted, the error logged, and the elements using it are skipped; the failure is remembered, so the shader is not compiled again every frame (a link failure is still retried, for the drivers that need it). Native builds still abort.
+- **Web: shader overrides reach only as far as native (`viroSetShaderOverrides`, `viroApplyShaderOverride`).** Both merged the override into every mesh under the node, so an override on a shape also restyled the shapes nested in it. Both take a third argument, `recursive`: true for a loaded model (the whole subtree, as before), false for a shape (its own geometry only). The merges redone when a texture arrives keep the node's setting. **Binding change:** `viroSetShaderOverrides(node, materials, recursive)` and `viroApplyShaderOverride(node, material, recursive)`; callers must pass the new argument.
+
 ## v3.5.0-moyo.1
 
 The renderer uses the 3.5.0 release on both Android and Apple. Android reads the fork version from `VERSION` in shallow CI checkouts. ViroKit advertises 3.5.0, build 3501, and the podspec carries the fork revision. The Intel world-mesh test links against the same Bullet headers as the renderer.

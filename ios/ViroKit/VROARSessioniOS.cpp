@@ -2927,6 +2927,9 @@ std::string VROARSessioniOS::rvGetScanDiagnosticsJson() {
        << ",\"minPoints\":"           << d.minPoints
        << ",\"minViewpointPairs\":"   << d.minViewpointPairs
        << ",\"minSpreadMeters\":"     << d.minSpreadMeters
+       << ",\"storedFeatures\":"      << d.storedFeatures
+       << ",\"minStoredFeatures\":"   << d.minStoredFeatures
+       << ",\"recommendedStoredFeatures\":" << d.recommendedStoredFeatures
        << "}";
     return os.str();
   }
@@ -3091,6 +3094,10 @@ std::string VROARSessioniOS::rvGetVPSLocalizationJson() {
       if (converged && camSet) {
         VROMatrix4f renderPose = _vpsLocalizerRV->getRenderPose(cam);
         os << ",\"renderPose\":\"" << rvMatrixToCsv(renderPose) << "\"";
+      }
+      VROMatrix4f worldFromMap;
+      if (converged && rvGetVPSWorldFromMap(worldFromMap)) {
+        os << ",\"worldFromMap\":\"" << rvMatrixToCsv(worldFromMap) << "\"";
       }
       os << "}";
       return os.str();
