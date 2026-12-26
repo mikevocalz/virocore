@@ -1,5 +1,9 @@
 # Release Notes
 
+## ViroCore 3.6.0 fork release candidate
+
+The renderer source declares stable 3.6.0 for Android and CocoaPods. Use the exact reviewed commit to build the paired Viro native libraries before tagging. The prerelease entry below records the earlier fork snapshot.
+
 ## v3.6.0-moyo.0
 
 ReactVision 3.5.1 and 3.6.0 merged into the fork. The OpenXR and PICO input, hand joints, Eskiu, Nitro canvas, Rive and Android XR work is unchanged. ViroKit advertises 3.6.0, build 3600, and Android reads `3.6.0-moyo.0` from `VERSION`.
