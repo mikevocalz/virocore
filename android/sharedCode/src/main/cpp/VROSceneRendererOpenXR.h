@@ -55,6 +55,7 @@
 #include "VRORivePanel.h"
 #include "VROHandOcclusionOpenXR.h"
 #include "VROHandJointsOpenXR.h"
+#include "VROSpatialAvatarPass.h"
 #include "VROHandUpdateOpenXR.h"
 
 class VRORendererConfiguration;
@@ -161,6 +162,9 @@ public:
      rendered frame while hand tracking is on. Off by default, so frames do no
      joint work until a listener is attached. Callable from any thread.
      */
+    void setSpatialAvatarPass(std::shared_ptr<VROSpatialAvatarPass> pass) {
+        _avatarSlot.set(pass);
+    }
     void setHandJointsEnabled(bool enabled) { _handJointsEnabled = enabled; }
     void setSpatialStylusEnabled(bool enabled) { _spatialStylusEnabled = enabled; }
 
@@ -658,7 +662,8 @@ private:
     // ViroViewOpenXR.onNativeRoomMoved, column-major.
     void notifyRoomMoved(const VROMatrix4f &move);
     // Locate the hands for the listener and call into Java. Render thread only.
-    void reportHandJoints(XrTime time);
+    VROSpatialAvatarSlot _avatarSlot;
+    void reportHandJoints(XrTime time, VROSpatialAvatarPass *avatar);
     void releaseHandJointsArray(JNIEnv *env);
     void reportSpatialStylus(XrTime time);
     void releaseSpatialStylusArray(JNIEnv *env);
@@ -671,7 +676,7 @@ private:
     // ── Per-eye render ────────────────────────────────────────────────────────
     void renderEye(int eyeIndex,
                    const XrView &view,
-                   VROOpenXRSwapchain &swapchain);
+                   VROOpenXRSwapchain &swapchain, VROSpatialAvatarPass *avatar);
 };
 
 #endif  // ANDROID_VROSCENERENDEREROPENBXR_H

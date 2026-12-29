@@ -2736,12 +2736,18 @@ void VROSceneRendererOpenXR::notifyRoomMoved(const VROMatrix4f &move) {
 // render loop attached to the JVM. The joints are located at the frame's
 // predicted display time in _appSpace, the space the views and the scene use,
 // so a joint position is a scene (world) position.
-void VROSceneRendererOpenXR::reportHandJoints(XrTime time) {
-    if (!_handJointsEnabled || !_inputController || !_inputController->isHandTrackingEnabled()) {
+void VROSceneRendererOpenXR::reportHandJoints(XrTime time, VROSpatialAvatarPass *avatar) {
+    if ((!avatar && !_handJointsEnabled) || !_inputController || !_inputController->isHandTrackingEnabled()) {
         _handJoints.reset();
+        if (avatar) avatar->beginFrame(time, nullptr, 0);
         return;
     }
-    if (!_handJoints.update(_appSpace, time)) {
+    bool updated = _handJoints.update(_appSpace, time);
+    if (avatar) {
+        avatar->beginFrame(time, updated ? _handJoints.data() : nullptr,
+                           updated ? VROHandJointsOpenXR::kFloatCount : 0);
+    }
+    if (!updated || !_handJointsEnabled) {
         return;
     }
     JNIEnv *env = nullptr;
@@ -3063,7 +3069,8 @@ void VROSceneRendererOpenXR::renderFrame() {
             }
         }
 
-        reportHandJoints(frameState.predictedDisplayTime);
+        auto avatar = _avatarSlot.snapshot();
+        reportHandJoints(frameState.predictedDisplayTime, avatar.get());
         reportSpatialStylus(frameState.predictedDisplayTime);
 
         // Locate the hands at this frame's predicted display time (the time
@@ -3075,7 +3082,7 @@ void VROSceneRendererOpenXR::renderFrame() {
         }
 
         for (uint32_t eye = 0; eye < 2; ++eye) {
-            renderEye((int)eye, views[eye], _swapchains[eye]);
+            renderEye((int)eye, views[eye], _swapchains[eye], avatar.get());
 
             projViews[eye]                  = { XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW };
             projViews[eye].pose             = views[eye].pose;
@@ -3189,7 +3196,7 @@ void VROSceneRendererOpenXR::renderFrame() {
 
 void VROSceneRendererOpenXR::renderEye(int eyeIndex,
                                         const XrView &view,
-                                        VROOpenXRSwapchain &swapchain) {
+                                        VROOpenXRSwapchain &swapchain, VROSpatialAvatarPass *avatar) {
     // ── Acquire swapchain image ───────────────────────────────────────────────
     // Failure must bail, not fall through: continuing with a stale imageIndex
     // renders into an image the compositor may still own, and the submitted
@@ -3261,6 +3268,9 @@ void VROSceneRendererOpenXR::renderEye(int eyeIndex,
     if (_renderer && _renderer->hasRenderContext()) {
         VROEyeType eyeType = (eyeIndex == 0) ? VROEyeType::Left : VROEyeType::Right;
         _renderer->renderEye(eyeType, viewMatrix, projMatrix, viewport, _driver);
+        if (avatar) {
+            avatar->drawEye(eyeIndex, viewMatrix, projMatrix, swapchain.width, swapchain.height);
+        }
     } else {
         // Renderer not yet initialized — clear to black so the swapchain is valid.
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
