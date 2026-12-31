@@ -438,6 +438,14 @@ bool VROSceneRendererOpenXR::initOpenXR() {
             }
         }
     }
+    // What the runtime offers for a tracked face, eyes or body, enabled or not.
+    for (auto &ext : availableExts) {
+        const char *name = ext.extensionName;
+        if (strstr(name, "face") || strstr(name, "facial") || strstr(name, "eye") ||
+            strstr(name, "lip") || strstr(name, "expression") || strstr(name, "body")) {
+            ALOGI("[XR-DIAG] runtime offers %s v%u", name, ext.extensionVersion);
+        }
+    }
     for (auto *optExt : kOptionalExtensions) {
         for (auto &ext : availableExts) {
             if (strcmp(ext.extensionName, optExt) == 0) {
