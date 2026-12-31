@@ -155,12 +155,13 @@ public:
      * load goes into its own child container that replaces the previous one, so
      * a superseded load that finishes late lands in a detached node and never
      * doubles up the model. The model's origin is expected at the grip pose.
+     * Returns false, loading nothing, before the node and driver exist.
      */
-    void loadControllerMeshFile(int source, const std::string &glbPath,
+    bool loadControllerMeshFile(int source, const std::string &glbPath,
                                 std::function<void(bool)> onLoaded) {
         auto it = _meshNodes.find(source);
         std::shared_ptr<VRODriver> driver = _driver.lock();
-        if (it == _meshNodes.end() || !driver || glbPath.empty()) return;
+        if (it == _meshNodes.end() || !driver || glbPath.empty()) return false;
 
         for (const auto &child : it->second->getChildNodes()) {
             child->removeFromParentNode();
@@ -183,6 +184,13 @@ public:
                     VROPlatformDispatchAsyncRenderer([onLoaded, success] { onLoaded(success); });
                 }
             });
+        return true;
+    }
+
+    /* Whether `source`'s node holds a loaded or loading model. */
+    bool hasControllerMesh(int source) const {
+        auto it = _meshNodes.find(source);
+        return it != _meshNodes.end() && !it->second->getChildNodes().empty();
     }
 
     /**
