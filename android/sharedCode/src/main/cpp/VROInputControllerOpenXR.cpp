@@ -1567,6 +1567,13 @@ void VROInputControllerOpenXR::updateControllerMeshViz(int source, XrSession ses
 
     // Hidden until this hand has a model: never flash the fallback mesh while
     // the runtime model is still being fetched.
+    // A model whose node was rebuilt or emptied is loaded again.
+    if (_controllerModel[hand]->hasModel && _controllerModel[hand]->phase != ControllerModelState::Phase::Loading &&
+        !presenter->hasControllerMesh(source)) {
+        _controllerModel[hand]->phase = ControllerModelState::Phase::Unresolved;
+        _controllerModel[hand]->hasModel = false;
+        _controllerModel[hand]->nextAttemptFrame = 0;
+    }
     resolveControllerModel(hand, source, presenter);
     if (!_controllerModel[hand]->hasModel) {
         presenter->updateControllerMesh(source, {}, {}, false);
@@ -1627,9 +1634,22 @@ void VROInputControllerOpenXR::applyFallbackModel(
     state->fallbackUpgradable = false;
     state->hasModel = true;
     const std::string path = VROInputPresenterOpenXR::fallbackControllerGlbPath(source);
-    ALOGI("[XR-DIAG] controller model: neutral fallback %s for %s (%s)", path.c_str(),
+    ALOGI("[XR-DIAG] controller model: GLB %s for %s (%s)", path.c_str(),
           handName(hand), reason);
-    presenter->loadControllerMeshFile(source, path, nullptr);
+    // A load that cannot start yet (no node or driver) or that fails leaves
+    // the hand without a model; ask again in about a second rather than
+    // keeping it invisible for the session.
+    std::weak_ptr<ControllerModelState> weak = state;
+    auto retry = [weak]() {
+        if (auto s = weak.lock()) {
+            s->phase = ControllerModelState::Phase::Unresolved;
+            s->hasModel = false;
+            s->retryLater = true;
+        }
+    };
+    if (!presenter->loadControllerMeshFile(source, path, [retry](bool ok) { if (!ok) retry(); })) {
+        retry();
+    }
 }
 
 void VROInputControllerOpenXR::onRuntimeModelFailure(
